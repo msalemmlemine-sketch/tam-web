@@ -2,8 +2,11 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../services/file_delivery.dart';
+import '../../services/representative_analysis.dart';
 import '../../services/representative_overview.dart';
 import '../../services/representative_pdf.dart';
+import '../../services/representative_summary_pdf.dart';
+import 'institution_analysis_screen.dart';
 
 class RepresentativeOverviewScreen extends StatefulWidget {
   const RepresentativeOverviewScreen({super.key, this.load, this.deliver});
@@ -28,6 +31,7 @@ class _RepresentativeOverviewScreenState
   Future<void> _export(
     RepresentativeOverview shown, {
     RepresentativeMember? member,
+    bool aggregate = false,
   }) async {
     if (_exporting) return;
     setState(() => _exporting = true);
@@ -36,10 +40,16 @@ class _RepresentativeOverviewScreenState
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text(plural ? 'كشف جماعي' : 'كشف فردي'),
-          content: Text(plural
-              ? 'سيضم الملف أسماء المنتسبين ودفعاتهم والمتبقي في ${shown.name}. شاركه فقط مع الجهة المخوّلة.'
-              : 'سيضم الملف دفعات ${member.name} والمتبقي. شاركه على الخاص مع المنتسب أو الجهة المخوّلة.'),
+          title: Text(aggregate
+              ? 'كشف إجمالي'
+              : plural
+                  ? 'كشف جماعي'
+                  : 'كشف فردي'),
+          content: Text(aggregate
+              ? 'سيضم الملف الأرقام الإجمالية حسب المؤسسة دون أسماء المنتسبين أو تفاصيل دفعاتهم.'
+              : plural
+                  ? 'سيضم الملف أسماء المنتسبين ودفعاتهم والمتبقي في ${shown.name}. شاركه فقط مع الجهة المخوّلة.'
+                  : 'سيضم الملف دفعات ${member.name} والمتبقي. شاركه على الخاص مع المنتسب أو الجهة المخوّلة.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -77,11 +87,17 @@ class _RepresentativeOverviewScreenState
         return;
       }
 
-      final bytes = await RepresentativePdf.build(fresh, member: selected);
+      final bytes = aggregate
+          ? await RepresentativeSummaryPdf.build(
+              analysis: RepresentativeAnalysis.fromSnapshot(fresh),
+              asOf: fresh.asOf)
+          : await RepresentativePdf.build(fresh, member: selected);
       if (!mounted) return;
-      final filename = plural
-          ? 'tam-group-subscriptions.pdf'
-          : 'tam-member-subscription.pdf';
+      final filename = aggregate
+          ? 'tam-institution-totals.pdf'
+          : plural
+              ? 'tam-group-subscriptions.pdf'
+              : 'tam-member-subscription.pdf';
       await (widget.deliver ?? deliverFile)(filename, bytes);
     } catch (_) {
       if (mounted) {
@@ -154,13 +170,40 @@ class _RepresentativeOverviewScreenState
                             const Text(
                                 'دفعات ما قبل 2026 ليست ضمن هذه الحسابات.'),
                             const SizedBox(height: 8),
-                            OutlinedButton.icon(
-                              onPressed: _exporting || result.members.isEmpty
-                                  ? null
-                                  : () => _export(result),
-                              icon: const Icon(Icons.picture_as_pdf_outlined),
-                              label: const Text('كشف جماعي PDF'),
-                            ),
+                            Wrap(spacing: 8, runSpacing: 6, children: [
+                              OutlinedButton.icon(
+                                onPressed: _exporting || result.members.isEmpty
+                                    ? null
+                                    : () => _export(result),
+                                icon: const Icon(Icons.picture_as_pdf_outlined),
+                                label: const Text('كشف جماعي PDF'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _exporting || result.members.isEmpty
+                                    ? null
+                                    : () => _export(result, aggregate: true),
+                                icon: const Icon(Icons.summarize_outlined),
+                                label: const Text('كشف إجمالي PDF'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: result.members.isEmpty
+                                    ? null
+                                    : () {
+                                        final report =
+                                            RepresentativeAnalysis.fromSnapshot(
+                                                result);
+                                        Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                                builder: (_) =>
+                                                    InstitutionAnalysisScreen(
+                                                        analysis: report,
+                                                        scope: result.name,
+                                                        asOf: result.asOf)));
+                                      },
+                                icon: const Icon(Icons.analytics_outlined),
+                                label: const Text('تحليل المؤسسات'),
+                              ),
+                            ]),
                           ]),
                     );
                   final row = result.members[index - 1];
