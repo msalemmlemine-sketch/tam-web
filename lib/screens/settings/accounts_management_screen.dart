@@ -4,6 +4,7 @@ import '../../models/app_role.dart';
 import '../../repositories/user_repository.dart';
 import '../../services/admin_users_service.dart';
 import '../../services/cloud_config.dart';
+import '../../services/member_access_activation_service.dart';
 import '../../services/permission_service.dart';
 
 /// شاشة إدارة الحسابات — محمية بصلاحية [Permission.manageSettings]،
@@ -31,6 +32,7 @@ class AccountsManagementScreen extends StatefulWidget {
 class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
   final _repo = UserRepository();
   final _admin = AdminUsersService();
+  final _activation = MemberAccessActivationService();
   List<AppUser> _users = [];
   bool _busy = true;
 
@@ -173,6 +175,99 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
     await _load();
   }
 
+  void _notify(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  Future<void> _issueMemberAccount() async {
+    if (_busy ||
+        !CloudConfig.enabled ||
+        PermissionService.role != AppRole.administrator) return;
+    setState(() => _busy = true);
+    try {
+      final pending = await _activation.pendingMembers();
+      if (!mounted) return;
+      if (pending.isEmpty) {
+        _notify(
+            'لا توجد حسابات جاهزة للتفعيل. راجع الأدلة المالية الناقصة أو المكررة.');
+        return;
+      }
+      final member = await showDialog<PendingMemberAccount>(
+        context: context,
+        builder: (dialog) => SimpleDialog(
+          title: const Text('تفعيل حساب منتسب'),
+          children: [
+            for (final item in pending)
+              SimpleDialogOption(
+                onPressed: () => Navigator.of(dialog).pop(item),
+                child: ListTile(
+                  title: Text(item.name),
+                  subtitle: Text(item.login),
+                  leading: const Icon(Icons.person_outline),
+                ),
+              ),
+          ],
+        ),
+      );
+      if (member == null || !mounted) return;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('إصدار كلمة مؤقتة؟'),
+          content: Text(
+              'سيُفعّل حساب ${member.name} بصلاحية منتسب فقط. تأكد من إمكانية تسليم الكلمة لصاحبها قبل المتابعة.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.of(dialog).pop(false),
+                child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: () => Navigator.of(dialog).pop(true),
+                child: const Text('تفعيل الحساب')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final issued = await _activation.issueMember(member.memberKey);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialog) => AlertDialog(
+          title: const Text('بيانات الدخول المؤقتة'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                    'تظهر هذه الكلمة مرة واحدة. سلّمها لصاحب الحساب على انفراد؛ سيغيّرها عند أول دخول.'),
+                const SizedBox(height: 12),
+                const Text('اسم الدخول:'),
+                SelectableText(issued.login, textDirection: TextDirection.ltr),
+                const Text('كلمة المرور المؤقتة:'),
+                SelectableText(issued.temporaryPassword,
+                    textDirection: TextDirection.ltr),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+                onPressed: () => Navigator.of(dialog).pop(),
+                child: const Text('إغلاق')),
+          ],
+        ),
+      );
+      if (mounted) await _load();
+    } catch (_) {
+      _notify(
+          'لم يؤكّد الخادم التفعيل. حدّث قائمة الحسابات قبل إعادة المحاولة، وتحقق من إعدادات الخادم.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _createAccount() async {
     final usernameController = TextEditingController();
     final displayNameController = TextEditingController();
@@ -268,7 +363,19 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('إدارة الحسابات'),
-        actions: [IconButton(onPressed: _createAccount, icon: const Icon(Icons.person_add_alt_1_rounded))],
+        actions: [
+          if (CloudConfig.enabled &&
+              PermissionService.role == AppRole.administrator)
+            IconButton(
+              onPressed: _busy ? null : _issueMemberAccount,
+              tooltip: 'تفعيل حساب منتسب',
+              icon: const Icon(Icons.person_add_alt_rounded),
+            ),
+          IconButton(
+              onPressed: _createAccount,
+              icon: const Icon(Icons.admin_panel_settings_outlined),
+              tooltip: 'إنشاء حساب إداري'),
+        ],
       ),
       body: _busy
           ? const Center(child: CircularProgressIndicator())
