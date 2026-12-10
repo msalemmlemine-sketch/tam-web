@@ -84,7 +84,9 @@ class RepresentativeSummaryPdf {
           headerDecoration: const pw.BoxDecoration(color: PdfColors.teal50),
           cellAlignment: pw.Alignment.center,
           cellAlignments: const {6: pw.Alignment.centerRight},
+          defaultColumnWidth: const pw.FlexColumnWidth(1),
           columnWidths: const {6: pw.FlexColumnWidth(2.2)},
+          border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.55),
           data: [
             for (final i in analysis.institutions) row(i),
             row(analysis.total, label: 'الإجمالي'),
