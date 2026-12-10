@@ -7,6 +7,7 @@ import '../../repositories/institution_repository.dart';
 import '../../repositories/member_repository.dart';
 import '../../repositories/subscription_repository.dart';
 import '../../services/auth_service.dart';
+import '../../services/member_payment_history.dart';
 import '../../services/permission_service.dart';
 import '../../services/subscription_calculator.dart';
 import '../auth/change_password_screen.dart';
@@ -29,7 +30,8 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
   static const _calculator = SubscriptionCalculator();
 
   static const double _monthlyAmount = 100.0;
-  static final DateTime _subscriptionStart = DateTime(2026, 1, 1);
+  static final DateTime _subscriptionStart =
+      DateTime(MemberPaymentHistory.firstAccountingYear, 1, 1);
 
   late Future<_SelfData?> _future;
 
@@ -45,12 +47,16 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
     final member = await _memberRepo.getById(memberId);
     if (member == null) return null;
     final institution = await _institutionRepo.getById(member.institutionId);
-    final payments = await _subRepo.paymentsForMember(memberId);
-    final totalPaid = await _subRepo.totalSubscriptionPaidByMember(memberId);
+    final now = DateTime.now();
+    final history = MemberPaymentHistory.classify(
+      await _subRepo.paymentsForMember(memberId),
+      throughYear: now.year,
+    );
+    final totalPaid = history.paidTowardSubscriptions;
 
     final months = _calculator.monthsElapsed(
       firstDueDate: _subscriptionStart,
-      referenceDate: DateTime.now(),
+      referenceDate: now,
       statusDate:
           member.statusDate != null ? DateTime.parse(member.statusDate!) : null,
       isActive: member.membershipStatus == 'active',
@@ -63,7 +69,7 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
     return _SelfData(
       member: member,
       institution: institution,
-      payments: payments,
+      history: history,
       totalPaid: totalPaid,
       totalDue: totalDue,
       remaining: remaining,
@@ -95,7 +101,8 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
               }
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'password', child: Text('تغيير كلمة المرور')),
+              PopupMenuItem(
+                  value: 'password', child: Text('تغيير كلمة المرور')),
               PopupMenuItem(value: 'logout', child: Text('تسجيل الخروج')),
             ],
           ),
@@ -113,7 +120,8 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
             return const Center(
                 child: Padding(
               padding: EdgeInsets.all(24),
-              child: Text('تعذّر العثور على بيانات المنتسب المرتبطة بهذا الحساب.',
+              child: Text(
+                  'تعذّر العثور على بيانات المنتسب المرتبطة بهذا الحساب.',
                   textAlign: TextAlign.center),
             ));
           }
@@ -153,13 +161,13 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('حالة الاشتراك',
+                        Text('حالة الاشتراك منذ يناير 2026',
                             style: Theme.of(context).textTheme.titleMedium),
                         const SizedBox(height: 8),
                         _row('الأشهر المستحقة', '${data.monthsElapsed}'),
                         _row('إجمالي المستحق',
                             '${data.totalDue.toStringAsFixed(0)} أوقية'),
-                        _row('إجمالي المدفوع',
+                        _row('الدفعات المحتسبة',
                             '${data.totalPaid.toStringAsFixed(0)} أوقية'),
                         _row('المتبقي',
                             '${data.remaining.toStringAsFixed(0)} أوقية',
@@ -171,26 +179,33 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                Text('سجل الدفعات',
+                Text('دفعات الاشتراك المحتسبة',
                     style: Theme.of(context).textTheme.titleMedium),
-                if (data.payments.isEmpty)
+                if (data.history.accounted.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text('لا توجد دفعات مسجَّلة بعد'),
+                    child: Text('لا توجد دفعات محتسبة في هذه الفترة.'),
                   )
                 else
-                  ...data.payments.map((p) => Card(
-                        child: ListTile(
-                          title: Text(
-                              '${p.subscriptionAmount.toStringAsFixed(0)} أوقية'),
-                          subtitle: Text('سنة ${p.paymentYear}'
-                              '${p.paymentMonth != null ? ' — شهر ${p.paymentMonth}' : ''}'
-                              '${p.paymentDate != null ? ' — ${p.paymentDate}' : ''}'),
-                          trailing: p.directToExecutive
-                              ? const Chip(label: Text('مباشر للتنفيذي'))
-                              : null,
-                        ),
-                      )),
+                  ...data.history.accounted.map(_paymentTile),
+                if (data.history.upcoming.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text('دفعات مخصصة لسنوات قادمة',
+                      style: Theme.of(context).textTheme.titleMedium),
+                  ...data.history.upcoming.map(_paymentTile),
+                ],
+                const SizedBox(height: 12),
+                Text('أرشيف الدفعات قبل 2026',
+                    style: Theme.of(context).textTheme.titleMedium),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                      'هذه الدفعات محفوظة في السجل ولا تُخصم من مستحقات 2026 وما بعدها.'),
+                ),
+                if (data.history.archive.isEmpty)
+                  const Text('لا توجد دفعات قديمة مسجلة.')
+                else
+                  ...data.history.archive.map(_paymentTile),
               ],
             ),
           );
@@ -199,6 +214,18 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
     );
   }
 
+  Widget _paymentTile(SubscriptionPayment p) => Card(
+        child: ListTile(
+          title: Text('${p.subscriptionAmount.toStringAsFixed(0)} أوقية'),
+          subtitle: Text('سنة الاستحقاق: ${p.paymentYear}'
+              '${p.paymentMonth != null ? '، شهر ${p.paymentMonth}' : ''}'
+              '${p.paymentDate != null ? '\nتاريخ القبض: ${p.paymentDate}' : ''}'),
+          trailing: p.directToExecutive
+              ? const Chip(label: Text('مباشر للتنفيذي'))
+              : null,
+        ),
+      );
+
   Widget _row(String label, String value, {Color? valueColor}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(
@@ -206,7 +233,8 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
           children: [
             Text(label, style: const TextStyle(color: Colors.grey)),
             Text(value,
-                style: TextStyle(fontWeight: FontWeight.w600, color: valueColor)),
+                style:
+                    TextStyle(fontWeight: FontWeight.w600, color: valueColor)),
           ],
         ),
       );
@@ -222,7 +250,7 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
 class _SelfData {
   final Member member;
   final Institution? institution;
-  final List<SubscriptionPayment> payments;
+  final MemberPaymentHistory history;
   final double totalPaid;
   final double totalDue;
   final double remaining;
@@ -231,7 +259,7 @@ class _SelfData {
   _SelfData({
     required this.member,
     required this.institution,
-    required this.payments,
+    required this.history,
     required this.totalPaid,
     required this.totalDue,
     required this.remaining,
