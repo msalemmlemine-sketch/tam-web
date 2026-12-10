@@ -39,6 +39,32 @@ class RepresentativeOverview {
   const RepresentativeOverview(
       this.name, this.scope, this.asOf, this.monthlyRate, this.members);
 
+  // The current scoped RPC does not expose member IDs. Never guess
+  // which report to export when two people share a name in one institution.
+  RepresentativeMember? matchForExport(RepresentativeMember selection) {
+    final matching = members.where((candidate) =>
+        candidate.name == selection.name &&
+        candidate.institution == selection.institution);
+    if (matching.length != 1) return null;
+    final candidate = matching.single;
+    if (candidate.due != selection.due ||
+        candidate.paid != selection.paid ||
+        candidate.remaining != selection.remaining) {
+      return null;
+    }
+    List<String> paymentKeys(RepresentativeMember row) => row.payments
+        .map((p) => '${p.year}|${p.amount}|${p.date ?? ''}')
+        .toList()
+      ..sort();
+    final before = paymentKeys(selection);
+    final after = paymentKeys(candidate);
+    if (before.length != after.length) return null;
+    for (var i = 0; i < before.length; i++) {
+      if (before[i] != after[i]) return null;
+    }
+    return candidate;
+  }
+
   factory RepresentativeOverview.fromJson(Map<String, dynamic> data) {
     const floor = MemberPaymentHistory.firstAccountingYear;
     final asOf = DateTime.parse(data['as_of'] as String);
