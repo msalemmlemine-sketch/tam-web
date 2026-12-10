@@ -138,6 +138,45 @@ class MemberRepository {
   /// حذف ناعم (Soft Delete) — لا نحذف سجل المنتسب فعليًا لأن له
   /// عمليات مالية مرتبطة، بل نؤرشفه فقط، تماشيًا مع اشتراط عدم
   /// الحذف المباشر للسجلات ذات الصلة المالية.
+  Future<void> updateJoinedOn(int id, DateTime date) async {
+    if (PermissionService.currentUser?.isActive != true) {
+      throw StateError('يلزم حساب نشط.');
+    }
+    PermissionService.require(Permission.manageMembers);
+    final day = DateTime(date.year, date.month, date.day);
+    final now = DateTime.now();
+    if (day.isBefore(DateTime(1990)) ||
+        day.isAfter(DateTime(now.year, now.month, now.day))) {
+      throw ArgumentError('تاريخ الانتساب غير صالح');
+    }
+    final db = await _db;
+    await db.transaction((txn) async {
+      final count = await txn.update(
+        'members',
+        {
+          'joined_on': day.toIso8601String().substring(0, 10),
+          'updated_at': now.toUtc().toIso8601String(),
+        },
+        where: 'id = ? AND is_archived = 0',
+        whereArgs: [id],
+      );
+      if (count != 1) throw StateError('المنتسب غير موجود');
+      await const SyncOutbox().enqueueUpsert(
+        db: txn,
+        table: 'members',
+        localRowId: id,
+        row: {
+          ...(await txn.query(
+            'members',
+            where: 'id = ?',
+            whereArgs: [id],
+          )).single,
+          '_joined_on_only': true,
+        },
+      );
+    });
+  }
+
   Future<int> archive(int id, String updatedAt) async {
     PermissionService.require(Permission.freezeMembers);
     final db = await _db;

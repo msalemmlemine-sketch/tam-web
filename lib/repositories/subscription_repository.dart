@@ -144,14 +144,14 @@ class SubscriptionRepository {
 
   Future<List<SubscriptionPayment>> paymentsForMember(int memberId) async {
     final db = await _db;
-    final rows = await db.query('subscription_payments', where: 'member_id = ?',
+    final rows = await db.query('subscription_payments', where: 'member_id = ? AND voided_at IS NULL',
         whereArgs: [memberId], orderBy: 'payment_year DESC, payment_month DESC, id DESC');
     return rows.map(SubscriptionPayment.fromMap).toList();
   }
 
   Future<List<SubscriptionPayment>> paymentsForYear(int year) async {
     final db = await _db;
-    final rows = await db.query('subscription_payments', where: 'payment_year = ?',
+    final rows = await db.query('subscription_payments', where: 'payment_year = ? AND voided_at IS NULL',
         whereArgs: [year], orderBy: 'payment_month ASC, id ASC');
     return rows.map(SubscriptionPayment.fromMap).toList();
   }

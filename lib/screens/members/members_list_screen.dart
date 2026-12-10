@@ -6,6 +6,7 @@ import '../../services/permission_service.dart';
 import '../../repositories/member_repository.dart';
 import '../../widgets/app_widgets.dart';
 import 'member_detail_screen.dart';
+import 'membership_date_editor.dart';
 import 'member_form_screen.dart';
 
 class MembersListScreen extends StatefulWidget {
@@ -86,7 +87,18 @@ class _MembersListScreenState extends State<MembersListScreen> {
                 if (index == _members.length) return _hasMore ? const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator())) : const SizedBox(height: 20);
                 final member = _members[index];
                 final initial = member.name.trim().isEmpty ? '?' : member.name.trim().characters.first;
-                return Card(child: InkWell(borderRadius: BorderRadius.circular(20), onTap: () async { final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => MemberDetailScreen(memberId: member.id!))); if (changed == true) _onSearchChanged(_query); }, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12), child: Row(children: [CircleAvatar(radius: 24, backgroundColor: scheme.primaryContainer, foregroundColor: scheme.onPrimaryContainer, child: Text(initial, style: const TextStyle(fontWeight: FontWeight.w800))), const SizedBox(width: 12), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(member.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)), const SizedBox(height: 4), Text([if (member.guide?.isNotEmpty == true) 'الدليل ${member.guide}', if (member.phone?.isNotEmpty == true) member.phone!].join(' • '), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall)])), const SizedBox(width: 8), if (member.isArchived) const Padding(padding: EdgeInsets.only(left: 6), child: Chip(label: Text('مؤرشف'), visualDensity: VisualDensity.compact)), StatusChip(member.membershipStatus)]))));
+                return Card(child: InkWell(borderRadius: BorderRadius.circular(20), onTap: () async { final changed = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => MemberDetailScreen(memberId: member.id!))); if (changed == true) _onSearchChanged(_query); }, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12), child: Row(children: [CircleAvatar(radius: 24, backgroundColor: scheme.primaryContainer, foregroundColor: scheme.onPrimaryContainer, child: Text(initial, style: const TextStyle(fontWeight: FontWeight.w800))), const SizedBox(width: 12), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(member.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800)), const SizedBox(height: 4), Text([if (member.guide?.isNotEmpty == true) 'الدليل ${member.guide}', if (member.phone?.isNotEmpty == true) member.phone!].join(' • '), maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall)])), const SizedBox(width: 8), if (member.isArchived) const Padding(padding: EdgeInsets.only(left: 6), child: Chip(label: Text('مؤرشف'), visualDensity: VisualDensity.compact)), StatusChip(member.membershipStatus),
+                  if (!member.isArchived && PermissionService.can(Permission.manageMembers))
+                    IconButton(
+                      tooltip: 'تعديل تاريخ الانتساب',
+                      icon: const Icon(Icons.edit_calendar_outlined),
+                      onPressed: () async {
+                        if (await editMembershipDate(context, member) && mounted) {
+                          _onSearchChanged(_query);
+                        }
+                      },
+                    ),
+                ]))));
               }, childCount: _members.length + 1))),
           ],
         ),

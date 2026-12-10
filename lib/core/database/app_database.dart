@@ -26,7 +26,7 @@ class AppDatabase {
   AppDatabase._internal();
   static final AppDatabase instance = AppDatabase._internal();
 
-  static const int schemaVersion = 14;
+  static const int schemaVersion = 15;
   static const String dbFileName = 'tam.db';
 
   Database? _db;
@@ -153,6 +153,7 @@ class AppDatabase {
         notes TEXT,
         membership_status TEXT NOT NULL DEFAULT 'active',
         status_date TEXT,
+        joined_on TEXT,
         is_archived INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -193,6 +194,7 @@ class AppDatabase {
         source_name TEXT,
         payment_method TEXT NOT NULL DEFAULT 'cash',
         payment_reference TEXT,
+        voided_at TEXT,
         matched_by TEXT,
         direct_to_executive INTEGER NOT NULL DEFAULT 0,
         import_batch_id TEXT,
@@ -609,6 +611,10 @@ class AppDatabase {
       });
     }
 
+    if (oldVersion < 15) {
+      await db.execute('ALTER TABLE members ADD COLUMN joined_on TEXT');
+      await db.execute('ALTER TABLE subscription_payments ADD COLUMN voided_at TEXT');
+    }
   }
 
   static String _newSyncUuid() {

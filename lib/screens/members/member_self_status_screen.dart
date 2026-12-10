@@ -11,13 +11,11 @@ import '../../services/member_payment_history.dart';
 import '../../services/representative_overview.dart';
 import 'representative_overview_screen.dart';
 import '../../services/permission_service.dart';
-import '../../services/subscription_calculator.dart';
+import '../../services/report_service.dart';
 import '../auth/change_password_screen.dart';
 import '../auth_gate.dart';
 
 /// شاشة "وضعيتي المالية" — الحساب الذاتي للمنتسب. للقراءة فقط.
-/// الحساب: بداية الاشتراك ثابتة 1-1-2026، والمبلغ الشهري 100،
-/// ويُحسب الشهر الحالي مقدمًا من يوم 1.
 class MemberSelfStatusScreen extends StatefulWidget {
   const MemberSelfStatusScreen({super.key});
 
@@ -29,12 +27,6 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
   final _memberRepo = MemberRepository();
   final _institutionRepo = InstitutionRepository();
   final _subRepo = SubscriptionRepository();
-  static const _calculator = SubscriptionCalculator();
-
-  static const double _monthlyAmount = 100.0;
-  static final DateTime _subscriptionStart =
-      DateTime(MemberPaymentHistory.firstAccountingYear, 1, 1);
-
   late Future<_SelfData?> _future;
   late Future<bool> _canViewScope;
 
@@ -64,28 +56,17 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
       await _subRepo.paymentsForMember(memberId),
       throughYear: now.year,
     );
-    final totalPaid = history.paidTowardSubscriptions;
-
-    final months = _calculator.monthsElapsed(
-      firstDueDate: _subscriptionStart,
-      referenceDate: now,
-      statusDate:
-          member.statusDate != null ? DateTime.parse(member.statusDate!) : null,
-      isActive: member.membershipStatus == 'active',
-    );
-    final totalDue = _calculator.totalDue(
-        monthsElapsed: months, monthlyAmount: _monthlyAmount);
-    final remaining =
-        _calculator.remainingBalance(totalDue: totalDue, totalPaid: totalPaid);
+    final ledger =
+        await ReportService().ledgerForMember(member, referenceDate: now);
 
     return _SelfData(
       member: member,
       institution: institution,
       history: history,
-      totalPaid: totalPaid,
-      totalDue: totalDue,
-      remaining: remaining,
-      monthsElapsed: months,
+      totalPaid: ledger.settled.toDouble(),
+      totalDue: ledger.due.toDouble(),
+      remaining: ledger.remaining.toDouble(),
+      monthsElapsed: ledger.months.length,
     );
   }
 
@@ -200,7 +181,7 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
                         _row('الأشهر المستحقة', '${data.monthsElapsed}'),
                         _row('إجمالي المستحق',
                             '${data.totalDue.toStringAsFixed(0)} أوقية'),
-                        _row('الدفعات المحتسبة',
+                        _row('المسدَّد من المستحقات',
                             '${data.totalPaid.toStringAsFixed(0)} أوقية'),
                         _row('المتبقي',
                             '${data.remaining.toStringAsFixed(0)} أوقية',

@@ -1,28 +1,35 @@
+import '../core/database/app_database.dart';
+import '../models/app_role.dart';
 import '../models/member.dart';
+import '../models/subscription_payment.dart';
 import '../repositories/district_repository.dart';
 import '../repositories/institution_repository.dart';
 import '../repositories/member_repository.dart';
-import '../repositories/subscription_repository.dart';
-import 'subscription_calculator.dart';
+import 'permission_service.dart';
+import 'subscription_ledger.dart';
 
 class MemberDebtRow {
   final Member member;
   final String institutionName;
+  final String districtName;
   final double totalDue;
   final double totalPaid;
   final double remaining;
+  final int received;
+  final int unallocated;
 
   const MemberDebtRow({
     required this.member,
     required this.institutionName,
+    this.districtName = '—',
     required this.totalDue,
     required this.totalPaid,
     required this.remaining,
+    this.received = 0,
+    this.unallocated = 0,
   });
 }
 
-/// صف تقرير منتسب واحد، مع اسم المؤسسة ومعلومات المقاطعة
-/// اللازمة للفرز والتصفية في تقرير المنتسبين.
 typedef MembersReportRow = ({
   Member member,
   String institutionName,
@@ -31,180 +38,283 @@ typedef MembersReportRow = ({
   int districtSortOrder,
 });
 
-/// يبني تقارير المنتسبين/المتأخرات.
+typedef PaymentReportRow = ({
+  SubscriptionPayment payment,
+  String memberName,
+  String districtName,
+  String institutionName,
+  DateTime effectiveDate,
+  DateTime? recordedDate,
+});
+
+typedef _LedgerInputs = ({
+  Map<int, int> rates,
+  int fallback,
+  Map<int, Map<int, int>> dues,
+  Map<int, int> received,
+  Map<int, Map<int, int>> receiptsByYear,
+});
+
 class ReportService {
   ReportService({
     MemberRepository? memberRepository,
     InstitutionRepository? institutionRepository,
     DistrictRepository? districtRepository,
-    SubscriptionRepository? subscriptionRepository,
   })  : _memberRepo = memberRepository ?? MemberRepository(),
-        _institutionRepo =
-            institutionRepository ?? InstitutionRepository(),
-        _districtRepo = districtRepository ?? DistrictRepository(),
-        _subRepo =
-            subscriptionRepository ?? SubscriptionRepository();
+        _institutionRepo = institutionRepository ?? InstitutionRepository(),
+        _districtRepo = districtRepository ?? DistrictRepository();
 
   final MemberRepository _memberRepo;
   final InstitutionRepository _institutionRepo;
   final DistrictRepository _districtRepo;
-  final SubscriptionRepository _subRepo;
 
-  static const _calculator = SubscriptionCalculator();
-
-  /// تقرير المتأخرات:
-  /// كل منتسب له رصيد متبقٍ > 0، مرتبًا تنازليًا.
-  Future<List<MemberDebtRow>> overdueReport({
+  /// Finance readers see aggregate reports. A member can request only their
+  /// own detailed account. No report creates monthly dues or writes data.
+  Future<SubscriptionLedger> ledgerForMember(
+    Member member, {
     DateTime? referenceDate,
   }) async {
-    final refDate = referenceDate ?? DateTime.now();
+    final id = member.id;
+    if (id == null) throw ArgumentError('A saved member is required');
+    final user = PermissionService.currentUser;
+    if (user == null ||
+        !user.isActive ||
+        !(user.memberId == id ||
+            PermissionService.can(Permission.viewReports))) {
+      throw StateError('لا تملك صلاحية عرض الوضعية المالية لهذا المنتسب');
+    }
+    final asOf = referenceDate ?? DateTime.now();
+    return _buildLedger(member, asOf, await _ledgerInputs(asOf, memberId: id));
+  }
 
-    final members = await _memberRepo.search(
-      limit: 100000,
-      offset: 0,
-    );
-
-    final settings = await _subRepo.getSettings();
-
-    final monthlyAmount =
-        settings['monthly_amount'] ?? 0.0;
-
-    final institutions =
-        await _institutionRepo.getAll();
-
-    final institutionsById = {
-      for (final i in institutions) i.id: i.name,
-    };
-
-    final rows = <MemberDebtRow>[];
-
-    for (final member in members) {
-      final totalPaid =
-          await _subRepo.totalSubscriptionPaidByMember(
-        member.id!,
-        year: 2026,
+  Future<_LedgerInputs> _ledgerInputs(DateTime asOf, {int? memberId}) async {
+    final db = await AppDatabase.instance.database;
+    final ref = calendarDay(asOf);
+    // The transaction keeps all receipt, rate and allocation reads on the
+    // same snapshot if a cloud refresh runs concurrently.
+    return db.transaction((txn) async {
+      final config = await txn.query(
+        'subscription_settings',
+        columns: ['setting_value'],
+        where: 'setting_key = ?',
+        whereArgs: ['monthly_amount'],
+        limit: 1,
       );
-
-      final months = _calculator.monthsElapsed(
-        firstDueDate: DateTime(2026, 1, 1),
-        referenceDate: refDate,
-        statusDate: member.statusDate != null
-            ? DateTime.parse(member.statusDate!)
-            : null,
-        isActive:
-            member.membershipStatus == 'active',
-      );
-
-      final totalDue =
-          _calculator.totalDue(
-        monthsElapsed: months,
-        monthlyAmount: monthlyAmount,
-      );
-
-      final remaining =
-          _calculator.remainingBalance(
-        totalDue: totalDue,
-        totalPaid: totalPaid,
-      );
-
-      if (remaining > 0) {
-        rows.add(
-          MemberDebtRow(
-            member: member,
-            institutionName:
-                institutionsById[member.institutionId] ??
-                    '—',
-            totalDue: totalDue,
-            totalPaid: totalPaid,
-            remaining: remaining,
-          ),
+      final fallback = config.isEmpty
+          ? 100
+          : (num.tryParse(config.single['setting_value'].toString()) ?? 100)
+              .round();
+      final rates = <int, int>{
+        for (final row in await txn.query(
+          'subscription_rates',
+          where: 'due_year >= ? AND due_year <= ?',
+          whereArgs: [2026, ref.year],
+        ))
+          periodKey(row['due_year'] as int, row['due_month'] as int):
+              ledgerUnits(row['amount']),
+      };
+      final dues = <int, Map<int, int>>{};
+      for (final row in await txn.query(
+        'subscription_dues',
+        columns: ['member_id', 'due_year', 'due_month', 'amount'],
+        where: memberId == null
+            ? 'due_year >= ? AND due_year <= ?'
+            : 'due_year >= ? AND due_year <= ? AND member_id = ?',
+        whereArgs: [2026, ref.year, if (memberId != null) memberId],
+      )) {
+        final key = periodKey(row['due_year'] as int, row['due_month'] as int);
+        (dues[row['member_id'] as int] ??= {})[key] = ledgerUnits(
+          row['amount'],
         );
       }
+      final received = <int, int>{};
+      final receiptsByYear = <int, Map<int, int>>{};
+      for (final raw in await txn.query(
+        'subscription_payments',
+        columns: [
+          'id',
+          'member_id',
+          'payment_year',
+          'payment_month',
+          'payment_date',
+          'subscription_amount',
+          'created_at',
+        ],
+        where: memberId == null
+            ? 'member_id IS NOT NULL AND voided_at IS NULL'
+            : 'member_id = ? AND voided_at IS NULL',
+        whereArgs: memberId == null ? null : [memberId],
+      )) {
+        final payment = SubscriptionPayment.fromMap(raw);
+        if (payment.paymentYear < 2026 ||
+            ledgerReceiptDate(payment).isAfter(ref)) continue;
+        final id = payment.memberId!;
+        final amount = ledgerUnits(payment.subscriptionAmount);
+        (receiptsByYear[id] ??= {}).update(
+          payment.paymentYear,
+          (n) => n + amount,
+          ifAbsent: () => amount,
+        );
+        received.update(
+          id,
+          (n) => n + ledgerUnits(payment.subscriptionAmount),
+          ifAbsent: () => ledgerUnits(payment.subscriptionAmount),
+        );
+      }
+      return (
+        rates: rates,
+        fallback: fallback,
+        dues: dues,
+        received: received,
+        receiptsByYear: receiptsByYear,
+      );
+    });
+  }
+
+  SubscriptionLedger _buildLedger(
+    Member member,
+    DateTime asOf,
+    _LedgerInputs inputs,
+  ) =>
+      SubscriptionLedger.calculate(
+        member: member,
+        asOf: asOf,
+        rates: inputs.rates,
+        bookedDues: inputs.dues[member.id] ?? const {},
+        allocations: const {},
+        fallbackMonthlyRate: inputs.fallback,
+        received: inputs.received[member.id] ?? 0,
+        allocatedAcrossAllPeriods: 0,
+        receiptsByYear: inputs.receiptsByYear[member.id] ?? const {},
+      );
+
+  Future<List<MemberDebtRow>> overdueReport({
+    DateTime? referenceDate,
+    int? districtId,
+    int? institutionId,
+  }) async {
+    if (PermissionService.currentUser?.isActive != true) {
+      throw StateError('يلزم حساب نشط.');
     }
-
-    rows.sort(
-      (a, b) =>
-          b.remaining.compareTo(a.remaining),
+    PermissionService.require(Permission.viewReports);
+    final asOf = referenceDate ?? DateTime.now();
+    final members = await membersReport(
+      districtId: districtId,
+      institutionId: institutionId,
     );
-
+    final inputs = await _ledgerInputs(asOf);
+    final rows = <MemberDebtRow>[];
+    for (final row in members) {
+      final ledger = _buildLedger(row.member, asOf, inputs);
+      if (ledger.remaining <= 0) continue;
+      rows.add(
+        MemberDebtRow(
+          member: row.member,
+          institutionName: row.institutionName,
+          districtName: row.districtName,
+          totalDue: ledger.due.toDouble(),
+          totalPaid: ledger.settled.toDouble(),
+          remaining: ledger.remaining.toDouble(),
+          received: ledger.received,
+          unallocated: ledger.unallocated,
+        ),
+      );
+    }
+    rows.sort((a, b) => b.remaining.compareTo(a.remaining));
     return rows;
   }
 
-  /// تقرير المنتسبين مع اسم المؤسسة والمقاطعة.
-  ///
-  /// institutionId:
-  /// يقتصر التقرير على مؤسسة واحدة.
-  ///
-  /// districtId:
-  /// يقتصر التقرير على مؤسسات مقاطعة واحدة.
-  ///
-  /// إذا أُرسل الاثنان معًا:
-  /// institutionId هو المعتمد.
   Future<List<MembersReportRow>> membersReport({
     int? institutionId,
     int? districtId,
   }) async {
-    final institutions =
-        await _institutionRepo.getAll();
-
-    final districts =
-        await _districtRepo.getAll();
-
-    final districtsById = {
-      for (final d in districts) d.id: d,
-    };
-
-    final institutionsById = {
-      for (final i in institutions) i.id: i,
-    };
-
-    List<Member> members;
-
-    if (institutionId != null) {
-      members = await _memberRepo.search(
-        institutionId: institutionId,
-        limit: 100000,
-        offset: 0,
-      );
-    } else {
-      members = await _memberRepo.search(
-        limit: 100000,
-        offset: 0,
-      );
-
-      if (districtId != null) {
-        final idsInDistrict = institutions
-            .where(
-              (i) => i.districtId == districtId,
-            )
-            .map((i) => i.id)
-            .toSet();
-
-        members = members
-            .where(
-              (m) => idsInDistrict
-                  .contains(m.institutionId),
-            )
-            .toList();
-      }
+    if (PermissionService.currentUser?.isActive != true) {
+      throw StateError('يلزم حساب نشط.');
     }
-
-    return members.map((m) {
-      final inst =
-          institutionsById[m.institutionId];
-
-      final dist = inst != null
-          ? districtsById[inst.districtId]
-          : null;
-
-      return (
-        member: m,
-        institutionName: inst?.name ?? '—',
-        districtId: inst?.districtId ?? 0,
-        districtName: dist?.name ?? '—',
-        districtSortOrder:
-            dist?.sortOrder ?? 0,
+    PermissionService.require(Permission.viewReports);
+    final institutions = {
+      for (final i in await _institutionRepo.getAll()) i.id: i,
+    };
+    final districts = {for (final d in await _districtRepo.getAll()) d.id: d};
+    final members = <Member>[];
+    const pageSize = 1000;
+    while (true) {
+      final page = await _memberRepo.search(
+        institutionId: institutionId,
+        districtId: districtId,
+        limit: pageSize,
+        offset: members.length,
       );
-    }).toList();
+      members.addAll(page);
+      if (page.length < pageSize) break;
+    }
+    return [
+      for (final m in members)
+        if (districtId == null || m.districtId == districtId)
+          (
+            member: m,
+            institutionName: institutions[m.institutionId]?.name ?? '—',
+            districtId: m.districtId,
+            districtName: districts[m.districtId]?.name ?? '—',
+            districtSortOrder: districts[m.districtId]?.sortOrder ?? 0,
+          ),
+    ];
+  }
+
+  Future<List<PaymentReportRow>> paymentsReport({
+    required DateTime from,
+    required DateTime through,
+  }) async {
+    if (PermissionService.currentUser?.isActive != true) {
+      throw StateError('يلزم حساب نشط.');
+    }
+    PermissionService.require(Permission.viewReports);
+    final start = calendarDay(from), end = calendarDay(through);
+    if (end.isBefore(start))
+      throw ArgumentError('Invalid payment report range');
+    final db = await AppDatabase.instance.database;
+    final raw = await db.rawQuery(
+      '''
+      SELECT p.*, m.name AS current_member_name, d.name AS district_name, i.name AS institution_name
+      FROM subscription_payments p
+      LEFT JOIN members m ON m.id = p.member_id
+      LEFT JOIN districts d ON d.id = m.district_id
+      LEFT JOIN institutions i ON i.id = m.institution_id
+      WHERE p.voided_at IS NULL AND (p.payment_year BETWEEN ? AND ? OR
+            SUBSTR(p.payment_date, 1, 10) BETWEEN ? AND ?)
+    ''',
+      [
+        start.year,
+        end.year,
+        start.toIso8601String().substring(0, 10),
+        end.toIso8601String().substring(0, 10),
+      ],
+    );
+    final rows = <PaymentReportRow>[];
+    for (final entry in raw) {
+      final payment = SubscriptionPayment.fromMap(entry);
+      final date = paymentReportDate(payment);
+      final recordedDate = DateTime.tryParse(payment.paymentDate ?? '');
+      if (date.isBefore(start) || date.isAfter(end)) continue;
+      rows.add((
+        payment: payment,
+        memberName: entry['current_member_name'] as String? ??
+            payment.memberName ??
+            'غير مطابق',
+        districtName: entry['district_name'] as String? ?? '—',
+        institutionName: entry['institution_name'] as String? ?? '—',
+        effectiveDate: date,
+        recordedDate: recordedDate == null ? null : calendarDay(recordedDate),
+      ));
+    }
+    rows.sort((a, b) {
+      // The journal is chronological across the screen, CSV and PDF.
+      // Missing dates use the existing period-end fallback.
+      final byDate = a.effectiveDate.compareTo(b.effectiveDate);
+      return byDate != 0
+          ? byDate
+          : (a.payment.id ?? 0).compareTo(b.payment.id ?? 0);
+    });
+    return rows;
   }
 }

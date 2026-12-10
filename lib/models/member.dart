@@ -9,6 +9,7 @@ class Member {
   final String? notes;
   final String membershipStatus; // active | inactive | suspended
   final String? statusDate;
+  final String? joinedOn;
   final bool isArchived;
   final String createdAt;
   final String updatedAt;
@@ -24,6 +25,7 @@ class Member {
     this.notes,
     this.membershipStatus = 'active',
     this.statusDate,
+    this.joinedOn,
     this.isArchived = false,
     required this.createdAt,
     required this.updatedAt,
@@ -40,6 +42,7 @@ class Member {
         notes: map['notes'] as String?,
         membershipStatus: (map['membership_status'] as String?) ?? 'active',
         statusDate: map['status_date'] as String?,
+        joinedOn: map['joined_on'] as String?,
         isArchived: ((map['is_archived'] as int?) ?? 0) == 1,
         createdAt: map['created_at'] as String,
         updatedAt: map['updated_at'] as String,
@@ -56,6 +59,7 @@ class Member {
         'notes': notes,
         'membership_status': membershipStatus,
         'status_date': statusDate,
+        if (joinedOn != null) 'joined_on': joinedOn,
         'is_archived': isArchived ? 1 : 0,
         'created_at': createdAt,
         'updated_at': updatedAt,
@@ -71,6 +75,7 @@ class Member {
     String? notes,
     String? membershipStatus,
     String? statusDate,
+    String? joinedOn,
     bool? isArchived,
     required String updatedAt,
   }) =>
@@ -85,6 +90,7 @@ class Member {
         notes: notes ?? this.notes,
         membershipStatus: membershipStatus ?? this.membershipStatus,
         statusDate: statusDate ?? this.statusDate,
+        joinedOn: joinedOn ?? this.joinedOn,
         isArchived: isArchived ?? this.isArchived,
         createdAt: createdAt,
         updatedAt: updatedAt,

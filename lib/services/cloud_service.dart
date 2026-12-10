@@ -38,6 +38,23 @@ class CloudService {
     if (payload['sync_uuid'] == null) payload['sync_uuid'] = await _localSyncUuid(table, legacyId);
     if (payload['sync_uuid'] == null) throw StateError('السجل $table#$legacyId بلا sync_uuid.');
 
+    if (table == 'members' && payload.remove('_joined_on_only') == true) {
+      final result = await _client.from('members')
+          .update({'joined_on': payload['joined_on']})
+          .eq('sync_uuid', payload['sync_uuid'] as String)
+          .select('joined_on')
+          .maybeSingle();
+      if (result == null || result['joined_on'] != payload['joined_on']) {
+        throw StateError('لم يؤكد الخادم حفظ تاريخ الانتساب.');
+      }
+      return;
+    }
+    // Allow older backends while the server schema is coordinated.
+    if (table == 'members' && payload['joined_on'] == null) {
+      payload.remove('joined_on');
+    }
+    // Cancellation is server-owned; legacy inserts do not send this column.
+    if (table == 'subscription_payments') payload.remove('voided_at');
     final fkMap = _foreignKeys[table];
     if (fkMap != null) {
       for (final entry in fkMap.entries) {
@@ -124,7 +141,7 @@ class CloudService {
       final sync=r['sync_uuid']?.toString(); final districtId=districtMap[r['district_id']?.toString()]; final institutionId=institutionMap[r['institution_id']?.toString()]; if(sync==null||districtId==null||institutionId==null) continue;
       final bySync=await db.query('members',where:'sync_uuid=?',whereArgs:[sync],limit:1); int? id=bySync.isEmpty?null:bySync.first['id'] as int;
       if(id!=null && await _localIsNewer(db,'members',id,r['updated_at']?.toString())) { memberMap[r['id'].toString()]=id; continue; }
-      final values={'sync_uuid':sync,'district_id':districtId,'institution_id':institutionId,'name':r['name'],'guide':r['guide'],'card_no':r['card_no'],'phone':r['phone'],'notes':r['notes'],'membership_status':r['membership_status']??'active','status_date':r['status_date'],'is_archived':r['is_archived']==true?1:0,'created_at':r['created_at']??DateTime.now().toIso8601String(),'updated_at':r['updated_at']??r['created_at']??DateTime.now().toIso8601String()};
+      final values={'sync_uuid':sync,'district_id':districtId,'institution_id':institutionId,'name':r['name'],'guide':r['guide'],'card_no':r['card_no'],'phone':r['phone'],'notes':r['notes'],'membership_status':r['membership_status']??'active','status_date':r['status_date'],if(r.containsKey('joined_on')) 'joined_on':r['joined_on'],'is_archived':r['is_archived']==true?1:0,'created_at':r['created_at']??DateTime.now().toIso8601String(),'updated_at':r['updated_at']??r['created_at']??DateTime.now().toIso8601String()};
       if(id==null) id=await db.insert('members',values); else await db.update('members',values,where:'id=?',whereArgs:[id]); memberMap[r['id'].toString()]=id;
     }
 
@@ -132,7 +149,7 @@ class CloudService {
       final sync=r['sync_uuid']?.toString(); final memberId=memberMap[r['member_id']?.toString()]; if(sync==null||memberId==null) continue;
       final bySync=await db.query('subscription_payments',where:'sync_uuid=?',whereArgs:[sync],limit:1); int? id=bySync.isEmpty?null:bySync.first['id'] as int;
       if(id!=null && await _localIsNewer(db,'subscription_payments',id,r['updated_at']?.toString())) continue;
-      final values={'sync_uuid':sync,'member_id':memberId,'member_name':r['member_name'],'financial_guide':r['financial_guide'],'card_no':r['card_no'],'payment_year':r['payment_year'],'payment_month':r['payment_month'],'payment_date':r['payment_date'],'subscription_amount':(r['subscription_amount'] as num?)?.toDouble()??0,'card_fee':(r['card_fee'] as num?)?.toDouble()??0,'total_amount':(r['total_amount'] as num?)?.toDouble()??0,'source':r['source'],'source_name':r['source_name'],'payment_method':r['payment_method']??'cash','payment_reference':r['payment_reference'],'matched_by':r['matched_by'],'direct_to_executive':r['direct_to_executive']==true?1:0,'import_batch_id':r['import_batch_id'],'row_hash':r['row_hash'],'notes':r['notes'],'created_at':r['created_at']??DateTime.now().toIso8601String(),'updated_at':r['updated_at']??r['created_at']??DateTime.now().toIso8601String()};
+      final values={'sync_uuid':sync,'member_id':memberId,'member_name':r['member_name'],'financial_guide':r['financial_guide'],'card_no':r['card_no'],'payment_year':r['payment_year'],'payment_month':r['payment_month'],'payment_date':r['payment_date'],'subscription_amount':(r['subscription_amount'] as num?)?.toDouble()??0,'card_fee':(r['card_fee'] as num?)?.toDouble()??0,'total_amount':(r['total_amount'] as num?)?.toDouble()??0,'source':r['source'],'source_name':r['source_name'],'payment_method':r['payment_method']??'cash','payment_reference':r['payment_reference'],if(r.containsKey('voided_at')) 'voided_at':r['voided_at'],'matched_by':r['matched_by'],'direct_to_executive':r['direct_to_executive']==true?1:0,'import_batch_id':r['import_batch_id'],'row_hash':r['row_hash'],'notes':r['notes'],'created_at':r['created_at']??DateTime.now().toIso8601String(),'updated_at':r['updated_at']??r['created_at']??DateTime.now().toIso8601String()};
       if(id==null) await db.insert('subscription_payments',values); else await db.update('subscription_payments',values,where:'id=?',whereArgs:[id]);
     }
 
