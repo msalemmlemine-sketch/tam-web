@@ -202,8 +202,7 @@ class UserRepository {
   /// 1) بـ cloud_user_id إن كان مربوطًا مسبقًا (الحالة العادية بعد
   ///    أول دخول ناجح).
   /// 2) وإلا بـ username — يغطي حالة وجود حساب محلي قديم بنفس الاسم
-  ///    أُنشئ قبل تفعيل السحابة (مثل حسابات _seedRoleUsers/admin
-  ///    الافتراضية)، فيُربَط الآن بـ cloud_user_id بدل محاولة إدراج
+  ///    أُنشئ قبل تفعيل السحابة، فيُربَط الآن بـ cloud_user_id بدل محاولة إدراج
   ///    صف مكرر يفشل بخطأ UNIQUE على username.
   Future<AppUser> cacheCloudUser({
     required String cloudUserId,
@@ -277,55 +276,4 @@ class UserRepository {
     return base64UrlEncode(bytes);
   }
 
-  /// يضمن وجود حساب دخول ذاتي للمنتسب — يُستدعى تلقائيًا عند إضافة
-  /// منتسب أو تعديله (من MemberRepository)، وليس عملية يدوية.
-  ///
-  /// - عند الإنشاء الأول: اسم المستخدم = الدليل المالي، كلمة المرور =
-  ///   رقم الهاتف (مُجزّأة بنفس آلية AuthService)، والدور "منتسب".
-  /// - عند أي استدعاء لاحق: يُحدَّث اسم المستخدم فقط إن تغيّر الدليل
-  ///   المالي — لا تُلمَس كلمة المرور مطلقًا حتى لا نُلغي تغييرًا
-  ///   يدويًا قام به المنتسب لاحقًا عبر "تغيير كلمة المرور".
-  /// - إن كان الدليل المالي أو الهاتف فارغَين عند الإنشاء الأول، لا
-  ///   يُنشأ حساب حتى تتوفر البيانات لاحقًا.
-  /// - أي تعارض (دليل مالي مكرر بالخطأ بين منتسبَين) يُتجاهل بصمت
-  ///   حتى لا يمنع حفظ بيانات المنتسب نفسها.
-  Future<void> ensureMemberAccount({
-    required int memberId,
-    required String displayName,
-    String? guide,
-    String? phone,
-  }) async {
-    final cleanGuide = guide?.trim();
-    if (cleanGuide == null || cleanGuide.isEmpty) return;
-
-    final db = await _db;
-    try {
-      final existing = await getByMemberId(memberId);
-      if (existing == null) {
-        final cleanPhone = phone?.trim();
-        if (cleanPhone == null || cleanPhone.isEmpty) return;
-        final salt = _generateSalt();
-        await db.insert('users', {
-          'username': cleanGuide,
-          'password_hash': _hash(cleanPhone, salt),
-          'password_salt': salt,
-          'display_name': displayName,
-          'role': AppRole.member.key,
-          'must_change_password': 1,
-          'failed_attempts': 0,
-          'member_id': memberId,
-          'created_at': DateTime.now().toIso8601String(),
-        });
-      } else if (existing.username != cleanGuide || existing.displayName != displayName) {
-        await db.update(
-          'users',
-          {'username': cleanGuide, 'display_name': displayName},
-          where: 'id = ?',
-          whereArgs: [existing.id],
-        );
-      }
-    } catch (_) {
-      // تعارض اسم مستخدم أو أي خطأ غير متوقع — لا يجب أن يمنع حفظ المنتسب.
-    }
-  }
 }

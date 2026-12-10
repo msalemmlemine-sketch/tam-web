@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -16,8 +15,8 @@ import 'cloud_sync_engine.dart';
 
 enum LoginResult { success, wrongPassword, locked, mustChangePassword, unavailable }
 
-/// دخول مركزي عبر Supabase Auth عند تفعيل السحابة، مع إبقاء الدخول
-/// المحلي كخطة توافق فقط عندما يكون البناء غير متصل بالسحابة.
+/// Web sign-in always starts with Supabase Auth. A matching cloud profile
+/// can be cached for an existing session, never used as a password fallback.
 class AuthService {
   AuthService({UserRepository? userRepository, SecureKvStore? storage})
       : _users = userRepository ?? UserRepository(),
@@ -36,32 +35,6 @@ class AuthService {
   String _emailForUsername(String value) {
     final v = value.trim().toLowerCase();
     return v.contains('@') ? v : '$v@tam.local';
-  }
-
-  /// يحدد إن كان الاستثناء ناتجًا عن تعذّر الوصول إلى الشبكة/الخادم
-  /// (بلا إنترنت، DNS، مهلة اتصال، Supabase غير قابل للوصول) بدل
-  /// خطأ حقيقي متعلق ببيانات الدخول نفسها. فقط في هذه الحالة نلجأ
-  /// لمسار الدخول المحلي كخطة بديلة — أي فشل آخر (بيانات خاطئة،
-  /// حساب مؤكَّد بشكل خاطئ، إلخ) يجب أن يبقى بلا تجاوز إلى المحلي.
-  bool _isNetworkFailure(Object e) {
-    if (e is AuthRetryableFetchException) return true; // فشل شبكة من supabase_flutter نفسها
-    if (e is SocketException) return true;
-    if (e is TimeoutException) return true;
-    if (e is HttpException) return true;
-    // بعض حزم الشبكة (dio/http) ترمي أنواعًا أخرى لا تُصنَّف ضمن ما
-    // سبق؛ نتحقق أيضًا من نص الخطأ كخط دفاع أخير غير مثالي لكنه
-    // عملي وآمن (لا يُسقِط بيانات دخول خاطئة كفشل شبكة لأن رسائل
-    // Supabase لبيانات الدخول الخاطئة لا تحتوي هذه العبارات).
-    final text = e.toString().toLowerCase();
-    return text.contains('socketexception') ||
-        text.contains('failed host lookup') ||
-        text.contains('network is unreachable') ||
-        text.contains('connection refused') ||
-        text.contains('connection timed out') ||
-        text.contains('timeoutexception') ||
-        text.contains('clientexception') ||
-        text.contains('failed to fetch') ||
-        text.contains('xmlhttprequest');
   }
 
   Future<({LoginResult result, AppUser? user})> login(
@@ -112,41 +85,14 @@ class AuthService {
         lastError = 'AuthException: ${e.message} (status: ${e.statusCode})';
         return (result: LoginResult.wrongPassword, user: null);
       } catch (e) {
-        if (SupabaseService.user != null || !_isNetworkFailure(e)) {
-          await logout();
-          lastError = 'تم التحقق من الدخول لكن تعذّر تحميل الحساب. أعد المحاولة.';
-          return (result: LoginResult.unavailable, user: null);
-        }
-        lastError = 'تعذر الاتصال بخادم تام.';
+        if (SupabaseService.user != null) await logout();
+        lastError = 'تعذر الاتصال بخادم تام أو تحميل الحساب.';
+        return (result: LoginResult.unavailable, user: null);
       }
     }
 
-    // وضع الدخول المحلي — يُستخدم إما لأن السحابة معطّلة كليًا في
-    // هذا البناء، أو لأن محاولة الدخول السحابي فشلت بسبب انعدام
-    // الشبكة تحديدًا (انظر الفرع أعلاه).
-    final user = await _users.getByUsername(username.trim());
-    if (user == null) {
-      lastError ??= 'لا يوجد مستخدم محلي بهذا الاسم في SQLite.';
-      return (result: LoginResult.wrongPassword, user: null);
-    }
-    if (!user.isActive) {
-      lastError = 'الحساب معطّل محليًا (is_active = false).';
-      return (result: LoginResult.locked, user: user);
-    }
-    final ok = await _users.verifyLocalPassword(user, password);
-    if (!ok) {
-      lastError = 'كلمة المرور المحلية غير مطابقة (SQLite).';
-      return (result: LoginResult.wrongPassword, user: user);
-    }
-    await _storage.write(_sessionKey, user.id.toString());
-    await _touchActivity();
-    PermissionService.currentUser = user;
-    return (
-      result: user.mustChangePassword
-          ? LoginResult.mustChangePassword
-          : LoginResult.success,
-      user: user,
-    );
+    lastError = 'تسجيل الدخول السحابي غير مهيأ.';
+    return (result: LoginResult.unavailable, user: null);
   }
 
   Future<AppUser?> _loadCloudProfile(String authId) async {
@@ -220,7 +166,7 @@ class AuthService {
       }
       return;
     }
-    await _users.updateLocalPassword(userId, newPassword);
+    throw StateError('تسجيل الدخول السحابي غير مهيأ.');
   }
 
   Future<void> logout() async {
@@ -250,30 +196,27 @@ class AuthService {
   Future<AppUser?> currentUser() async {
     if (CloudConfig.enabled) {
       final authUser = SupabaseService.user;
-      if (authUser != null) {
-        try {
-          final user = await _loadCloudProfile(authUser.id);
-          PermissionService.currentUser = user;
-          return user;
-        } catch (_) {
-          // بلا إنترنت: نرجع للمستخدم المحفوظ محلياً بدل تعليق الشاشة.
-        }
+      if (authUser == null) {
+        PermissionService.currentUser = null;
+        return null;
       }
-      return _cachedUser();
+      try {
+        final user = await _loadCloudProfile(authUser.id);
+        PermissionService.currentUser = user;
+        return user;
+      } catch (_) {
+        final cached = await _cachedUser();
+        if (cached?.cloudUserId == authUser.id && cached?.isActive == true) {
+          return cached;
+        }
+        PermissionService.currentUser = null;
+      }
     }
-    return _cachedUser();
+    return null;
   }
 
-  Future<bool> hasActiveSession() async {
-    if (CloudConfig.enabled) {
-      if (SupabaseService.session != null) return true;
-      // جلسة Supabase قد تكون غير مُهيَّأة بعد بسبب غياب الإنترنت
-      // عند بدء التشغيل؛ نعتمد على وجود مستخدم محفوظ محلياً بدلاً
-      // من اعتبار الجهاز بلا جلسة على الإطلاق.
-      return (await _storage.read(_sessionKey)) != null;
-    }
-    return (await _storage.read(_sessionKey)) != null;
-  }
+  Future<bool> hasActiveSession() async =>
+      CloudConfig.enabled && SupabaseService.session != null;
 
   Future<void> _touchActivity() async =>
       _storage.write(_lastActivityKey, DateTime.now().toIso8601String());

@@ -1,9 +1,7 @@
 import 'dart:convert';
 
 import 'cloud_config.dart';
-import 'cloud_admin_service.dart';
 import 'supabase_service.dart';
-import '../core/database/app_database.dart';
 import 'cloud_service.dart';
 import 'sync_outbox.dart';
 
@@ -88,11 +86,6 @@ class CloudSyncEngine {
       final msg = 'فشل السحب الثاني: $e';
       if (!errors.contains(msg)) errors.add(msg);
     }
-    try {
-      await _provisionPendingMemberAccounts();
-    } catch (e) {
-      errors.add('فشل تجهيز حسابات المنتسبين: $e');
-    }
 
     return CloudSyncSummary(
       pushed: pushed,
@@ -100,38 +93,6 @@ class CloudSyncEngine {
       failed: failed,
       errors: errors,
     );
-  }
-
-  Future<void> _provisionPendingMemberAccounts() async {
-    if (!CloudConfig.enabled || SupabaseService.session == null) return;
-    final db = await AppDatabase.instance.database;
-    final rows = await db.rawQuery('''
-      SELECT u.id AS user_id, u.member_id, u.username, m.sync_uuid, m.name, m.phone
-      FROM users u JOIN members m ON m.id=u.member_id
-      WHERE u.role='member' AND (u.cloud_user_id IS NULL OR u.cloud_user_id='')
-        AND TRIM(u.username)<>'' AND TRIM(COALESCE(m.phone,''))<>''
-      LIMIT 25
-    ''');
-    const admin = CloudAdminService();
-    for (final row in rows) {
-      try {
-        final cloudId = await admin.provisionMember(
-          memberId: row['member_id'] as int,
-          memberSyncUuid: row['sync_uuid'].toString(),
-          displayName: row['name'].toString(),
-          username: row['username'].toString(),
-          temporaryPassword: row['phone'].toString(),
-        );
-        if (cloudId != null) {
-          await db.update(
-            'users',
-            {'cloud_user_id': cloudId, 'is_active': 1, 'must_change_password': 1},
-            where: 'id=?',
-            whereArgs: [row['user_id']],
-          );
-        }
-      } catch (_) {}
-    }
   }
 
   Future<CloudSyncSummary> pushPending({int maxRows = 100}) => sync(maxRows: maxRows);

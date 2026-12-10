@@ -1,72 +1,89 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tam_mobile/core/database/app_database.dart';
+import 'package:tam_mobile/models/app_role.dart';
+import 'package:tam_mobile/models/member.dart';
+import 'package:tam_mobile/repositories/member_repository.dart';
+import 'package:tam_mobile/repositories/user_repository.dart';
 import 'package:tam_mobile/services/auth_service.dart';
+import 'package:tam_mobile/services/permission_service.dart';
 import 'package:tam_mobile/services/secure_kv_store.dart';
 
 import 'test_helper.dart';
 
 void main() {
-  late Directory tempDir;
+  late Directory temp;
   late AuthService auth;
 
   setUp(() async {
-    tempDir = await openFreshTestDatabase();
-    // تخزين آمن وهمي في الذاكرة بدل flutter_secure_storage الحقيقي
-    // (الذي يحتاج قناة منصّة غير متوفرة في اختبار Dart عادي) — لكن
-    // بقية طبقة AuthService/UserRepository حقيقية بالكامل فوق
-    // قاعدة بيانات SQLite حقيقية.
+    temp = await openFreshTestDatabase();
     auth = AuthService(storage: InMemorySecureKvStore());
   });
 
   tearDown(() async {
-    await closeTestDatabase(tempDir);
+    PermissionService.currentUser = null;
+    await closeTestDatabase(temp);
   });
 
-  test('المستخدم الافتراضي admin/admin123 يسجّل الدخول ويُطلَب منه تغيير كلمة المرور',
+  test('fresh web database does not seed default accounts', () async {
+    final db = await AppDatabase.instance.database;
+    expect(await db.query('users'), isEmpty);
+  });
+
+  test('an old local privileged account cannot authenticate without Supabase',
       () async {
-    final outcome = await auth.login('admin', 'admin123');
-    expect(outcome.result, LoginResult.mustChangePassword);
-    expect(outcome.user, isNotNull);
-    expect(await auth.hasActiveSession(), isTrue);
-  });
-
-  test('كلمة مرور خاطئة تُرفَض ولا تُنشئ جلسة', () async {
-    final outcome = await auth.login('admin', 'كلمة خاطئة');
-    expect(outcome.result, LoginResult.wrongPassword);
+    const password = 'synthetic-test-secret-not-a-default';
+    final users = UserRepository();
+    final account = await users.createLocalUser(
+      username: 'legacy-fixture',
+      password: password,
+      displayName: 'مدير افتراضي للاختبار',
+      role: AppRole.administrator,
+    );
+    expect(await users.verifyLocalPassword(account, password), isTrue);
+    final outcome = await auth.login(account.username, password);
+    expect(outcome.result, LoginResult.unavailable);
+    expect(outcome.user, isNull);
     expect(await auth.hasActiveSession(), isFalse);
+    expect(await auth.currentUser(), isNull);
   });
 
-  test('تغيير كلمة المرور يسمح بتسجيل دخول ناجح كامل لاحقًا بلا إجبار على التغيير',
+  test('adding a member stores the contact number without creating an account',
       () async {
-    final first = await auth.login('admin', 'admin123');
-    await auth.changePassword(first.user!.id, 'كلمة_جديدة_قوية');
-
-    final second = await auth.login('admin', 'كلمة_جديدة_قوية');
-    expect(second.result, LoginResult.success);
-
-    // كلمة المرور القديمة لم تعد صالحة بعد التغيير.
-    final oldAttempt = await auth.login('admin', 'admin123');
-    expect(oldAttempt.result, LoginResult.wrongPassword);
-  });
-
-  test('5 محاولات فاشلة متتالية تقفل الحساب مؤقتًا، وحتى كلمة المرور الصحيحة تُرفَض أثناء القفل',
-      () async {
-    for (var i = 0; i < 4; i++) {
-      final outcome = await auth.login('admin', 'خطأ');
-      expect(outcome.result, LoginResult.wrongPassword);
-    }
-    final fifthAttempt = await auth.login('admin', 'خطأ');
-    expect(fifthAttempt.result, LoginResult.locked);
-
-    final correctButLocked = await auth.login('admin', 'admin123');
-    expect(correctButLocked.result, LoginResult.locked);
-  });
-
-  test('تسجيل الخروج يُنهي الجلسة فعليًا', () async {
-    await auth.login('admin', 'admin123');
-    expect(await auth.hasActiveSession(), isTrue);
-    await auth.logout();
-    expect(await auth.hasActiveSession(), isFalse);
+    PermissionService.currentUser = const AppUser(
+        id: 1,
+        username: 'fixture',
+        displayName: 'مدير اختبار',
+        passwordHash: '',
+        passwordSalt: '',
+        role: AppRole.administrator,
+        failedAttempts: 0,
+        mustChangePassword: false);
+    final db = await AppDatabase.instance.database;
+    final now = DateTime.now().toIso8601String();
+    final district = await db.insert(
+        'districts', {'name': 'مقاطعة اختبار الأمان', 'created_at': now});
+    final school = await db.insert('institutions', {
+      'name': 'مؤسسة اختبار الأمان',
+      'district_id': district,
+      'created_at': now,
+      'updated_at': now
+    });
+    final repo = MemberRepository();
+    final id = await repo.create(Member(
+        districtId: district,
+        institutionId: school,
+        name: 'منتسب اختباري',
+        guide: 'FIXTURE',
+        phone: '00000000',
+        createdAt: now,
+        updatedAt: now));
+    expect((await repo.getById(id))?.phone, '00000000');
+    expect(await db.query('users'), isEmpty);
+    expect(
+        await db.query('sync_outbox',
+            where: 'table_name = ?', whereArgs: ['members']),
+        hasLength(1));
   });
 }

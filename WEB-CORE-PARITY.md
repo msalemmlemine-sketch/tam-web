@@ -28,3 +28,14 @@ activation behavior are preserved. Exercise pending payment sync, reload and
 PDF download. In production do not change existing rows or apply SQL as part
 of this branch review. This does not include the separate 1.5.0 executive-dues,
 receipt snapshots or inter-office transfer features.
+
+## Web release safety
+
+This branch removes browser-side default credentials and phone-derived account
+provisioning. Web login uses Supabase Auth; an existing session can only use
+its matching cached cloud profile. Adding a member stores contact information,
+but only the already-deployed administrator activation workflow creates the
+login. No server function is deployed and no passwords are reset by the web
+release. The unused legacy provisioning function source is removed from this
+web repository; any separately deployed legacy function or Android client is
+outside this web release.

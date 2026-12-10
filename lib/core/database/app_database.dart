@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -388,24 +386,7 @@ class AppDatabase {
 
     await _seedBraeknaInstitutions(db);
 
-    // مستخدم افتراضي — كلمة المرور الأولية: admin123
-    // (مشفّرة هنا بنفس خوارزمية AuthService: sha256(salt + password)).
-    // يجب تغييرها إجباريًا عند أول تسجيل دخول (must_change_password=1)
-    // مطابقةً لسلوك lib/helpers.php الأصلي.
-    // استخدام INSERT OR IGNORE (بدل db.insert العادي) كإجراء وقائي
-    // إضافي: لو حصل أي استدعاء متكرر لهذه الدالة لأي سبب مستقبلي
-    // (خطأ برمجي، إعادة محاولة بعد فشل جزئي، ...)، لا يتوقف التطبيق
-    // بخطأ UNIQUE constraint غير معالج — يتجاهل الإدراج المكرر بأمان.
-    const defaultSalt = 'tam_default_salt_v1';
-    final defaultHash =
-        sha256.convert(utf8.encode('$defaultSalt admin123')).toString();
-    await db.rawInsert('''
-      INSERT OR IGNORE INTO users
-      (username, password_hash, password_salt, display_name, role, must_change_password, failed_attempts, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ''', ['admin', defaultHash, defaultSalt, 'المسؤول', 'administrator', 1, 0, now]);
-
-    await _seedRoleUsers(db);
+    // Production sign-in and account activation are managed by Supabase.
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -452,7 +433,6 @@ class AppDatabase {
       await db.transaction((txn) async {
         await txn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'organization_secretary'");
         await txn.update('users', {'role': 'administrator'}, where: 'username = ?', whereArgs: ['admin']);
-        await _seedRoleUsers(txn);
       });
     }
 
@@ -467,7 +447,6 @@ class AppDatabase {
       await db.transaction((txn) async {
         await txn.execute('ALTER TABLE users ADD COLUMN member_id INTEGER REFERENCES members (id) ON DELETE CASCADE');
         await txn.execute('CREATE UNIQUE INDEX idx_users_member ON users(member_id) WHERE member_id IS NOT NULL');
-        await _backfillMemberAccounts(txn);
       });
     }
     if (oldVersion < 7) {
@@ -624,75 +603,6 @@ class AppDatabase {
     b[8] = (b[8] & 0x3f) | 0x80;
     final h = b.map((x) => x.toRadixString(16).padLeft(2,'0')).join();
     return '${h.substring(0,8)}-${h.substring(8,12)}-${h.substring(12,16)}-${h.substring(16,20)}-${h.substring(20,32)}';
-  }
-
-  /// عند الترقية لأول مرة: تُنشأ حسابات الدخول الذاتي للمنتسبين
-  /// الموجودين مسبقًا (الدليل المالي = اسم المستخدم، الهاتف = كلمة
-  /// المرور)، لمن تتوفر له دليل مالي ورقم هاتف معًا فقط. من لا يملك
-  /// أحدهما ستُنشأ له لاحقًا تلقائيًا بمجرد استكمال بياناته من واجهة
-  /// تعديل المنتسب (انظر MemberRepository.update).
-  Future<void> _backfillMemberAccounts(DatabaseExecutor txn) async {
-    final members = await txn.query('members',
-        where: "guide IS NOT NULL AND TRIM(guide) != '' AND phone IS NOT NULL AND TRIM(phone) != ''");
-    final now = DateTime.now().toIso8601String();
-    for (final m in members) {
-      final memberId = m['id'] as int;
-      final guide = (m['guide'] as String).trim();
-      final phone = (m['phone'] as String).trim();
-      final name = m['name'] as String;
-      final rnd = Random.secure();
-      final salt = base64UrlEncode(List<int>.generate(16, (_) => rnd.nextInt(256)));
-      final hash = sha256.convert(utf8.encode('$salt $phone')).toString();
-      try {
-        await txn.insert('users', {
-          'username': guide,
-          'password_hash': hash,
-          'password_salt': salt,
-          'display_name': name,
-          'role': 'member',
-          'must_change_password': 0,
-          'failed_attempts': 0,
-          'member_id': memberId,
-          'created_at': now,
-        });
-      } catch (_) {
-        // تعارض دليل مالي مكرر — يُتجاهل، يمكن إصلاحه لاحقًا يدويًا.
-      }
-    }
-  }
-
-
-  Future<void> _seedRoleUsers(DatabaseExecutor db) async {
-    final now = DateTime.now().toIso8601String();
-    const users = <Map<String, String>>[
-      {
-        'username': 'organization',
-        'password': 'TAM@2026Org',
-        'display_name': 'أمين التنظيم',
-        'role': 'organization_secretary',
-      },
-      {
-        'username': 'finance',
-        'password': 'TAM@2026Fin',
-        'display_name': 'أمين المالية',
-        'role': 'finance_secretary',
-      },
-      {
-        'username': 'captain',
-        'password': 'TAM@2026Cap',
-        'display_name': 'النقيب الجهوي',
-        'role': 'regional_captain',
-      },
-    ];
-    for (final u in users) {
-      const salt = 'tam_role_seed_v1';
-      final hash = sha256.convert(utf8.encode('$salt ${u['password']}')).toString();
-      await db.rawInsert('''
-        INSERT OR IGNORE INTO users
-        (username, password_hash, password_salt, display_name, role, must_change_password, failed_attempts, created_at)
-        VALUES (?, ?, ?, ?, ?, 1, 0, ?)
-      ''', [u['username'], hash, salt, u['display_name'], u['role'], now]);
-    }
   }
 
   /// أسماء المؤسسات والمقاطعات مأخوذة من سجل منتسبي TAM المرفوع.

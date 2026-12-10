@@ -5,7 +5,6 @@ import '../models/member.dart';
 import '../models/app_role.dart';
 import '../services/permission_service.dart';
 import '../services/sync_outbox.dart';
-import 'user_repository.dart';
 
 class MemberRepository {
   Future<Database> get _db => AppDatabase.instance.database;
@@ -97,12 +96,6 @@ class MemberRepository {
     PermissionService.require(Permission.manageMembers);
     final db = await _db;
     final id = await db.insert('members', member.toMap());
-    await UserRepository().ensureMemberAccount(
-      memberId: id,
-      displayName: member.name,
-      guide: member.guide,
-      phone: member.phone,
-    );
     // Supabase هو مصدر الحقيقة الوحيد للبيانات المشتركة (انظر
     // CloudService)؛ الكتابة المحلية أعلاه تنجح فورًا سواء كان هناك
     // إنترنت أم لا، وهذا السطر فقط يُضيف العملية لصف انتظار الرفع.
@@ -120,12 +113,6 @@ class MemberRepository {
     final db = await _db;
     final count = await db.update('members', member.toMap(),
         where: 'id = ?', whereArgs: [member.id]);
-    await UserRepository().ensureMemberAccount(
-      memberId: member.id!,
-      displayName: member.name,
-      guide: member.guide,
-      phone: member.phone,
-    );
     await const SyncOutbox().enqueueUpsert(
       db: db,
       table: 'members',
