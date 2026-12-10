@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'cloud_config.dart';
-import 'cloud_admin_service.dart';
 import 'supabase_service.dart';
 import 'cloud_service.dart';
 import 'sync_outbox.dart';
@@ -80,7 +79,8 @@ class CloudSyncEngine {
       final table = entry['table_name'] as String;
       final operation = entry['operation'] as String? ?? 'upsert';
       final localId = entry['local_row_id'] as int;
-      if (table == 'subscription_payments' && blockedPayments.contains(localId)) {
+      if (table == 'subscription_payments' &&
+          blockedPayments.contains(localId)) {
         failed++;
         continue;
       }
@@ -126,52 +126,12 @@ class CloudSyncEngine {
       final msg = 'فشل السحب الثاني: $e';
       if (!errors.contains(msg)) errors.add(msg);
     }
-    try {
-      await _provisionPendingMemberAccounts();
-    } catch (e) {
-      errors.add('فشل تجهيز حسابات المنتسبين: $e');
-    }
-
     return CloudSyncSummary(
       pushed: pushed,
       pulled: pulled,
       failed: failed,
       errors: errors,
     );
-  }
-
-  Future<void> _provisionPendingMemberAccounts() async {
-    if (!CloudConfig.enabled || SupabaseService.session == null) return;
-    // Roles/eligible records are enforced again by the server RPC and edge function.
-    final actor = await SupabaseService.client
-        .from('profiles')
-        .select('role,is_active')
-        .eq('id', SupabaseService.session!.user.id)
-        .maybeSingle();
-    if (actor?['is_active'] != true ||
-        !const ['organization_secretary', 'administrator', 'admin']
-            .contains(actor?['role'])) return;
-    final rows = await SupabaseService.client.rpc('pending_member_provisions',
-        params: {'after_id': CloudAdminService.provisionCursor}) as List;
-    if (rows.isEmpty) {
-      CloudAdminService.provisionCursor = null;
-      return;
-    }
-    const admin = CloudAdminService();
-    var failed = 0;
-    for (final row in rows) {
-      final syncUuid = row['member_sync_uuid'] as String;
-      CloudAdminService.provisionCursor = syncUuid;
-      try {
-        await admin.provisionMember(syncUuid);
-      } catch (_) {
-        failed++;
-      }
-    }
-    if (failed > 0) {
-      throw StateError(
-          'تعذر تجهيز $failed من حسابات المنتسبين؛ ستتم إعادة المحاولة.');
-    }
   }
 
   Future<CloudSyncSummary> pushPending({int maxRows = 100}) =>
