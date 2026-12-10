@@ -7,13 +7,14 @@ import '../models/app_role.dart';
 import '../core/database/app_database.dart';
 import '../repositories/user_repository.dart';
 import 'cloud_config.dart';
+import 'cloud_member_identity.dart';
 import 'permission_service.dart';
 import 'secure_kv_store.dart';
 import 'supabase_service.dart';
 import 'cloud_realtime_sync.dart';
 import 'cloud_sync_engine.dart';
 
-enum LoginResult { success, wrongPassword, locked, mustChangePassword }
+enum LoginResult { success, wrongPassword, locked, mustChangePassword, unavailable }
 
 /// دخول مركزي عبر Supabase Auth عند تفعيل السحابة، مع إبقاء الدخول
 /// المحلي كخطة توافق فقط عندما يكون البناء غير متصل بالسحابة.
@@ -88,12 +89,21 @@ class AuthService {
         await _storage.write(_sessionKey, user.id.toString());
         await _touchActivity();
         PermissionService.currentUser = user;
-        await CloudRealtimeSync.instance.start();
-        await CloudSyncEngine().sync();
         if (user.mustChangePassword) {
           return (result: LoginResult.mustChangePassword, user: user);
         }
-        return (result: LoginResult.success, user: user);
+        await CloudRealtimeSync.instance.start();
+        await CloudSyncEngine().sync();
+        // A fresh browser gets the SQLite member row only after the first pull.
+        final refreshed = user.role == AppRole.member
+            ? await _loadCloudProfile(authUser.id)
+            : user;
+        if (refreshed == null || !refreshed.isActive) {
+          await logout();
+          return (result: LoginResult.locked, user: null);
+        }
+        PermissionService.currentUser = refreshed;
+        return (result: LoginResult.success, user: refreshed);
       } on AuthException catch (e) {
         // خطأ صادر فعليًا عن منطق المصادقة في Supabase (بيانات دخول
         // خاطئة، بريد غير مؤكَّد، مستخدم غير موجود). هذا ليس فشل
@@ -102,18 +112,12 @@ class AuthService {
         lastError = 'AuthException: ${e.message} (status: ${e.statusCode})';
         return (result: LoginResult.wrongPassword, user: null);
       } catch (e) {
-        if (!_isNetworkFailure(e)) {
-          // خطأ غير متوقع لكنه ليس فشل شبكة واضحًا (مثل خطأ برمجي
-          // داخلي) — نُبقي السلوك القديم بإرجاع فشل فورًا بدل
-          // إخفائه خلف مسار محلي قد يُخفي علة حقيقية.
-          lastError = '${e.runtimeType}: $e';
-          return (result: LoginResult.wrongPassword, user: null);
+        if (SupabaseService.user != null || !_isNetworkFailure(e)) {
+          await logout();
+          lastError = 'تم التحقق من الدخول لكن تعذّر تحميل الحساب. أعد المحاولة.';
+          return (result: LoginResult.unavailable, user: null);
         }
-        // فشل شبكة فعلي (لا إنترنت، DNS، مهلة اتصال، إلخ): هذا هو
-        // الإصلاح الجوهري — بدل إرجاع فشل فوري بلا أي محاولة أخرى،
-        // ننتقل تلقائيًا لمسار الدخول المحلي عبر SQLite أدناه، بنفس
-        // الأسلوب المستخدم أصلًا في وضع "السحابة معطّلة كليًا".
-        lastError = 'فشل الاتصال بالشبكة (${e.runtimeType}: $e) — المتابعة بالدخول المحلي.';
+        lastError = 'تعذر الاتصال بخادم تام.';
       }
     }
 
@@ -152,20 +156,34 @@ class AuthService {
         .eq('id', authId)
         .maybeSingle();
     if (row == null) return null;
-    int? localMemberId = row['member_id'] as int?;
-    final memberSync = row['member_sync_uuid'] as String?;
-    if (localMemberId == null && memberSync != null) {
-      final db = await AppDatabase.instance.database;
-      final member = await db.query('members', where: 'sync_uuid = ?', whereArgs: [memberSync], limit: 1);
-      if (member.isNotEmpty) localMemberId = member.first['id'] as int;
-    }
+    final role = AppRoleX.fromKey(row['role'] as String?);
+    final localMemberId = role == AppRole.member
+        ? await resolveCloudMemberId(
+            syncUuid: row['member_sync_uuid'],
+            cloudMemberId: row['member_id'],
+            fetchMemberSyncUuid: (reference) async {
+              final member = await SupabaseService.client
+                  .from('members')
+                  .select('sync_uuid')
+                  .eq(reference is int ? 'legacy_id' : 'id', reference)
+                  .maybeSingle();
+              return member?['sync_uuid'] as String?;
+            },
+            findLocalBySyncUuid: (uuid) async {
+              final db = await AppDatabase.instance.database;
+              final rows = await db.query('members', columns: ['id'],
+                  where: 'sync_uuid = ?', whereArgs: [uuid], limit: 1);
+              return rows.isEmpty ? null : rows.single['id'] as int;
+            },
+          )
+        : null;
     return _users.cacheCloudUser(
       cloudUserId: authId,
       username: (row['username'] as String?) ?? authId,
       displayName: (row['display_name'] as String?) ?? '',
-      role: AppRoleX.fromKey(row['role'] as String?),
+      role: role,
       memberId: localMemberId,
-      isActive: row['is_active'] as bool? ?? true,
+      isActive: row['is_active'] == true,
       mustChangePassword: row['must_change_password'] as bool? ?? false,
     );
   }
@@ -177,13 +195,21 @@ class AuthService {
       );
       final authId = SupabaseService.user?.id;
       if (authId != null) {
-        await SupabaseService.client
-            .from('profiles')
-            .update({'must_change_password': false})
-            .eq('id', authId);
+        // The live Auth trigger clears this flag on a successful change.
+        // Confirm on the server; never write a profile flag from the browser.
+        await SupabaseService.client.rpc('clear_must_change_password');
       }
-      if (PermissionService.currentUser != null) {
-        final u = PermissionService.currentUser!;
+      if (authId != null) {
+        try {
+          await CloudSyncEngine().sync();
+          PermissionService.currentUser =
+              await _loadCloudProfile(authId) ?? PermissionService.currentUser;
+        } catch (_) {
+          // Supabase has already accepted the new password. A pull can retry.
+        }
+      }
+      final u = PermissionService.currentUser;
+      if (u != null && u.mustChangePassword) {
         PermissionService.currentUser = AppUser(
           id: u.id, username: u.username, passwordHash: u.passwordHash,
           passwordSalt: u.passwordSalt, displayName: u.displayName, role: u.role,

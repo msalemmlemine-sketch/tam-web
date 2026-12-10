@@ -89,7 +89,7 @@ class _RootShellState extends State<RootShell> {
     if (_index >= destinations.length) _index = 0;
     return Scaffold(
       body: IndexedStack(index: _index, children: [for (final d in destinations) d.screen]),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: destinations.length < 2 ? null : NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: [

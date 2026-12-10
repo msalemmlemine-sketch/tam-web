@@ -20,13 +20,29 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
   bool _saving = false;
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_saving || !_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
-    await _auth.changePassword(widget.userId, _newPassCtrl.text);
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const RootShell()),
-    );
+    try {
+      await _auth.changePassword(widget.userId, _newPassCtrl.text);
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const RootShell()),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('تعذّر تأكيد الحفظ. تحقق من الاتصال أو جرّب تسجيل الدخول بالكلمة الجديدة.'),
+      ));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _newPassCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
   }
 
   @override
