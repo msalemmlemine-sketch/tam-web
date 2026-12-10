@@ -1046,90 +1046,94 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
               ),
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              headingRowColor: WidgetStateProperty.all(
-                const Color(0xFFE2EFEA),
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                headingRowColor: WidgetStateProperty.all(
+                  const Color(0xFFE2EFEA),
+                ),
+                columns: const [
+                  DataColumn(
+                    label: Text(
+                      'الفئة / الهيئة',
+                      textAlign: TextAlign.right,
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  DataColumn(
+                    label: Text(
+                      'العدد',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    numeric: true,
+                  ),
+                  DataColumn(
+                    label: Text(
+                      'النسبة من الطاقم',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    numeric: true,
+                  ),
+                ],
+                rows: categories.map((cat) {
+                  final count = cat['count'] as int;
+                  final pct = calcPercent(count);
+                  final isTam = cat['name'].toString().contains('APM');
+                  return DataRow(
+                    color: isTam
+                        ? WidgetStateProperty.all(const Color(0xFFF0F7F4))
+                        : null,
+                    cells: [
+                      DataCell(
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: cat['color'] as Color,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              cat['name'] as String,
+                              style: TextStyle(
+                                fontWeight:
+                                    isTam ? FontWeight.w900 : FontWeight.normal,
+                                color: isTam
+                                    ? const Color(0xFF0D5344)
+                                    : Colors.black87,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      DataCell(
+                        Text(
+                          '$count',
+                          style: TextStyle(
+                            fontWeight:
+                                isTam ? FontWeight.bold : FontWeight.normal,
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        Text(
+                          '${pct.toStringAsFixed(1)}%',
+                          style: TextStyle(
+                            fontWeight:
+                                isTam ? FontWeight.bold : FontWeight.normal,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                }).toList(),
               ),
-              columns: const [
-                DataColumn(
-                  label: Text(
-                    'الفئة / الهيئة',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-                DataColumn(
-                  label: Text(
-                    'العدد',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  numeric: true,
-                ),
-                DataColumn(
-                  label: Text(
-                    'النسبة من الطاقم',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  numeric: true,
-                ),
-              ],
-              rows: categories.map((cat) {
-                final count = cat['count'] as int;
-                final pct = calcPercent(count);
-                final isTam = cat['name'].toString().contains('APM');
-                return DataRow(
-                  color: isTam
-                      ? WidgetStateProperty.all(const Color(0xFFF0F7F4))
-                      : null,
-                  cells: [
-                    DataCell(
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: cat['color'] as Color,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            cat['name'] as String,
-                            style: TextStyle(
-                              fontWeight:
-                                  isTam ? FontWeight.w900 : FontWeight.normal,
-                              color: isTam
-                                  ? const Color(0xFF0D5344)
-                                  : Colors.black87,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    DataCell(
-                      Text(
-                        '$count',
-                        style: TextStyle(
-                          fontWeight:
-                              isTam ? FontWeight.bold : FontWeight.normal,
-                        ),
-                      ),
-                    ),
-                    DataCell(
-                      Text(
-                        '${pct.toStringAsFixed(1)}%',
-                        style: TextStyle(
-                          fontWeight:
-                              isTam ? FontWeight.bold : FontWeight.normal,
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              }).toList(),
             ),
           ),
         ],

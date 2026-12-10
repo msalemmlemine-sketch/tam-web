@@ -1,10 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:pointycastle/export.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../core/database/app_database.dart';
+import 'cloud_config.dart';
 import 'sync_outbox.dart';
 
 class BackupResult {
@@ -14,137 +20,226 @@ class BackupResult {
   const BackupResult({required this.success, this.filePath, this.error});
 }
 
-/// نسخ احتياطي/استعادة حقيقيان لملف قاعدة بيانات SQLite — بدون أي
-/// اعتماد على الإنترنت أو خدمة سحابية. الملف الناتج قابل لإرساله عبر
-/// أي تطبيق آخر (واتساب/تيليجرام/بلوتوث) يدويًا من قبل المستخدم.
 class BackupService {
+  static final _magic = utf8.encode('TAMBACKUP1\n');
+  static const _maxBytes = 128 * 1024 * 1024;
   static const _sqliteMagic = 'SQLite format 3\u0000';
+  static bool _restoring = false;
 
-  /// ينشئ نسخة من ملف قاعدة البيانات الحالي في مجلد مؤقت قابل
-  /// للمشاركة، باسم يحمل تاريخ ووقت اليوم (للسماح بأكثر من نسخة
-  /// في نفس اليوم دون أن تُطابق إحداهما الأخرى بالاسم).
-  Future<BackupResult> createBackup() async {
+  static Uint8List _crypt(bool encrypt, String password, Uint8List salt,
+      Uint8List nonce, Uint8List input) {
+    final kdf = PBKDF2KeyDerivator(HMac(SHA256Digest(), 64))
+      ..init(Pbkdf2Parameters(salt, 600000, 32));
+    final key = kdf.process(Uint8List.fromList(utf8.encode(password)));
     try {
-      final dbFile = await AppDatabase.instance.fileHandle();
-      if (!await dbFile.exists()) {
-        return const BackupResult(success: false, error: 'قاعدة البيانات غير موجودة بعد');
-      }
-
-      final tempDir = await getTemporaryDirectory();
-      final backupName = 'TAM_backup_${_timestamp()}.db';
-      final backupPath = p.join(tempDir.path, backupName);
-
-      // نسخ آمن: كتابة نسخة مطابقة بالبايت من ملف قاعدة البيانات الحالي.
-      await dbFile.copy(backupPath);
-
-      return BackupResult(success: true, filePath: backupPath);
-    } catch (e) {
-      return BackupResult(success: false, error: e.toString());
+      final cipher = GCMBlockCipher(AESEngine())
+        ..init(
+            encrypt,
+            AEADParameters(
+                KeyParameter(key), 128, nonce, Uint8List.fromList(_magic)));
+      return cipher.process(input);
+    } finally {
+      key.fillRange(0, key.length, 0);
     }
   }
 
-  /// طابع زمني دقيق للثانية (وليس لليوم فقط) — يمنع تصادم أسماء
-  /// الملفات عند إنشاء أكثر من نسخة في نفس اليوم، وهو ضروري خصوصًا
-  /// لأن [restoreBackup] ينشئ نسخة أمان داخلية قد تحدث في نفس
-  /// اللحظة تقريبًا من نسخة يدوية سابقة.
-  String _timestamp() {
-    final now = DateTime.now();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${now.year}-${two(now.month)}-${two(now.day)}_'
-        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+  Future<bool> isEncrypted(String path) async {
+    final f = await File(path).open();
+    try {
+      return _same(await f.read(_magic.length), _magic);
+    } finally {
+      await f.close();
+    }
   }
 
-  /// يتحقق من أن الملف المختار فعلًا قاعدة بيانات SQLite صالحة عبر
-  /// فحص التوقيع (Magic Bytes) في أول 16 بايت من الملف — قبل أي
-  /// محاولة استعادة، لمنع استبدال البيانات الحالية بملف تالف.
+  static bool _same(List<int> a, List<int> b) =>
+      a.length == b.length &&
+      List.generate(a.length, (i) => i).every((i) => a[i] == b[i]);
+
+  Future<void> _snapshot(Database db, String target) async {
+    try {
+      await db.execute('VACUUM INTO ?', [target]);
+    } on DatabaseException {
+      // Android versions shipping SQLite < 3.27 lack VACUUM INTO. An
+      // exclusive transaction can safely freeze the main file only in
+      // rollback-journal mode; refuse to copy a live WAL database.
+      final partial = File(target);
+      if (await partial.exists()) await partial.delete();
+      await db.transaction((txn) async {
+        final mode =
+            (await txn.rawQuery('PRAGMA journal_mode')).single.values.single;
+        if (mode != 'delete' && mode != 'truncate' && mode != 'persist') {
+          throw StateError('Unsupported SQLite journal mode');
+        }
+        await File(db.path).copy(target);
+      }, exclusive: true);
+    }
+  }
+
+  Future<BackupResult> createBackup({required String password}) async {
+    Directory? scratch;
+    try {
+      if (_restoring) throw StateError('تجري استعادة أخرى.');
+      if (password.trim().length < 12) {
+        throw StateError('اختر عبارة مرور من 12 حرفًا على الأقل.');
+      }
+      final root = await getTemporaryDirectory();
+      scratch = await root.createTemp('tam-snapshot-');
+      final snapshot = p.join(scratch.path, 'snapshot.db');
+      final db = await AppDatabase.instance.database;
+      await _snapshot(db, snapshot);
+      final backup = File(p.join(root.path,
+          'TAM_backup_${DateTime.now().microsecondsSinceEpoch}.tambak'));
+      final input = File(snapshot);
+      if (await input.length() > _maxBytes)
+        throw StateError('النسخة أكبر من الحد المدعوم.');
+      final rng = Random.secure();
+      Uint8List randomBytes(int count) =>
+          Uint8List.fromList(List.generate(count, (_) => rng.nextInt(256)));
+      final salt = randomBytes(16);
+      final nonce = randomBytes(12);
+      final plain = await input.readAsBytes();
+      final payload =
+          await Isolate.run(() => _crypt(true, password, salt, nonce, plain));
+      final out = await backup.open(mode: FileMode.write);
+      try {
+        await out.writeFrom(_magic);
+        await out.writeFrom(salt);
+        await out.writeFrom(nonce);
+        await out.writeFrom(payload);
+        await out.flush();
+      } finally {
+        await out.close();
+      }
+      return BackupResult(success: true, filePath: backup.path);
+    } catch (_) {
+      return const BackupResult(
+          success: false,
+          error:
+              'تعذّر إنشاء نسخة سليمة. تحقق من عبارة المرور والمساحة المتاحة.');
+    } finally {
+      if (scratch != null) await scratch.delete(recursive: true);
+    }
+  }
+
   Future<bool> isValidSqliteFile(String path) async {
     try {
-      final file = File(path);
-      if (!await file.exists()) return false;
-      final raf = await file.open();
-      final header = await raf.read(16);
-      await raf.close();
-      final headerStr = String.fromCharCodes(Uint8List.fromList(header));
-      return headerStr == _sqliteMagic;
+      final f = await File(path).open();
+      try {
+        return String.fromCharCodes(await f.read(16)) == _sqliteMagic;
+      } finally {
+        await f.close();
+      }
     } catch (_) {
       return false;
     }
   }
 
-  Future<int> fileSizeBytes(String path) async {
-    final file = File(path);
-    if (!await file.exists()) return 0;
-    return file.length();
-  }
+  Future<int> fileSizeBytes(String path) => File(path).length();
 
-  /// نسخة أمان داخلية قبل الاستعادة — بادئة اسم مختلفة تمامًا عن
-  /// [createBackup] (التي يستخدمها المستخدم يدويًا) حتى يستحيل أن
-  /// يتطابق مسارها مع الملف المصدر الذي يجري استعادته، مهما كان
-  /// توقيت الاستدعاءين متقاربًا.
-  Future<BackupResult> _createInternalSafetyCopy() async {
+  Future<bool> _verify(String path) async {
+    if (!await isValidSqliteFile(path)) return false;
+    final db = await databaseFactory.openDatabase(path,
+        options: OpenDatabaseOptions(readOnly: true, singleInstance: false));
     try {
-      final dbFile = await AppDatabase.instance.fileHandle();
-      if (!await dbFile.exists()) {
-        return const BackupResult(success: false, error: 'قاعدة البيانات غير موجودة بعد');
-      }
-      final tempDir = await getTemporaryDirectory();
-      final uniqueSuffix = DateTime.now().microsecondsSinceEpoch;
-      final backupPath =
-          p.join(tempDir.path, 'TAM_prerestore_${_timestamp()}_$uniqueSuffix.db');
-      await dbFile.copy(backupPath);
-      return BackupResult(success: true, filePath: backupPath);
-    } catch (e) {
-      return BackupResult(success: false, error: e.toString());
+      final check = await db.rawQuery('PRAGMA integrity_check');
+      final version =
+          Sqflite.firstIntValue(await db.rawQuery('PRAGMA user_version'));
+      final tables = await db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('members','users','subscription_payments')");
+      return check.length == 1 &&
+          check.first.values.single == 'ok' &&
+          version != null &&
+          version > 0 &&
+          version <= AppDatabase.schemaVersion &&
+          tables.length == 3;
+    } finally {
+      await db.close();
     }
   }
 
-  /// يستعيد نسخة احتياطية: يأخذ أولًا نسخة أمان من القاعدة الحالية
-  /// (pre-restore backup)، يغلق الاتصال الحالي، يستبدل الملف، ثم
-  /// يعيد فتح الاتصال. لا يحذف أي شيء قبل التأكد من نجاح كل خطوة.
-  Future<BackupResult> restoreBackup(String sourcePath) async {
+  Future<BackupResult> restoreBackup(String sourcePath,
+      {String? password}) async {
+    if (_restoring)
+      return const BackupResult(success: false, error: 'تجري استعادة أخرى.');
+    _restoring = true;
+    Directory? scratch;
+    File? rollback;
+    String? dbPath;
+    bool replaced = false;
+    bool closed = false;
     try {
-      final isValid = await isValidSqliteFile(sourcePath);
-      if (!isValid) {
-        return const BackupResult(
-            success: false, error: 'الملف المختار ليس نسخة قاعدة بيانات صالحة');
+      final path = await AppDatabase.instance.databaseFilePath();
+      dbPath = path;
+      scratch = await Directory(p.dirname(path)).createTemp('.tam-restore-');
+      final staged = File(p.join(scratch.path, 'new.db'));
+      final input = File(sourcePath);
+      if (await input.length() > _maxBytes + 64) throw const FormatException();
+      if (await isEncrypted(sourcePath)) {
+        if (password == null) throw const FormatException();
+        final bytes = await input.readAsBytes();
+        final i = _magic.length;
+        if (bytes.length < i + 44) throw const FormatException();
+        final salt = Uint8List.sublistView(bytes, i, i + 16);
+        final nonce = Uint8List.sublistView(bytes, i + 16, i + 28);
+        final payload = Uint8List.sublistView(bytes, i + 28);
+        final plain = await Isolate.run(
+            () => _crypt(false, password, salt, nonce, payload));
+        await staged.writeAsBytes(plain, flush: true);
+      } else {
+        await input.copy(staged.path);
       }
+      if (!await _verify(staged.path)) throw const FormatException();
 
-      // نسخة أمان تلقائية قبل الاستبدال — لا تُفقد البيانات الحالية
-      // حتى لو فشلت عملية الاستعادة لاحقًا. باسم مختلف تمامًا عن
-      // نسخ المستخدم اليدوية حتى لا يتصادم مساره مع sourcePath أبدًا
-      // (كانا يتشاركان نفس اسم الملف عند إنشاء نسخة يدوية ثم
-      // استعادتها في نفس اللحظة تقريبًا، مما كان يؤدي لاستبدال
-      // الملف المصدر بنسخة الأمان قبل قراءته — تم إصلاح ذلك هنا).
-      final preRestore = await _createInternalSafetyCopy();
-      if (!preRestore.success) {
-        return BackupResult(
+      if (CloudConfig.enabled &&
+          (await const SyncOutbox().pending(limit: 1)).isNotEmpty) {
+        return const BackupResult(
             success: false,
-            error: 'تعذّر إنشاء نسخة أمان قبل الاستعادة: ${preRestore.error}');
+            error: 'توجد تغييرات غير متزامنة. زامنها قبل استعادة نسخة قديمة.');
       }
 
       await AppDatabase.instance.close();
-
-      final dbPath = await AppDatabase.instance.databaseFilePath();
-      await File(sourcePath).copy(dbPath);
-
+      closed = true;
+      // Closing the app's owned connection checkpoints SQLite WAL before replacement.
+      // Abort rather than risk applying any leftover journal to a different database.
+      for (final suffix in ['-wal', '-shm', '-journal']) {
+        if (await File('$path$suffix').exists())
+          throw StateError('SQLite busy');
+      }
+      rollback = await File(path).copy(p.join(scratch.path, 'rollback.db'));
+      await staged.rename(path);
+      replaced = true;
       await AppDatabase.instance.reopen();
-
-      // ⚠️ إصلاح تعارض Supabase/النسخ الاحتياطي (Split-Brain):
-      // الملف المُستعاد قد يكون أقدم من الحالة السحابية الحالية، وقد
-      // يعيد استخدام أرقام id محلية سبق رفعها لـ Supabase بمحتوى
-      // مختلف. رفع أي عملية outbox قديمة كما هي بعد هذه الاستعادة قد
-      // يكتب فوق بيانات سحابية أحدث أو يسبب تعارض مفاتيح. لذلك تُمسح
-      // كل عمليات outbox المعلَّقة فورًا، ويُفرَض على الجهاز سحب طازج
-      // كامل من Supabase قبل السماح بأي دفع جديد (انظر
-      // SyncOutbox.clearPendingAndRequireFullResync وCloudSyncEngine).
       await const SyncOutbox().clearPendingAndRequireFullResync();
-
-      return BackupResult(success: true, filePath: dbPath);
-    } catch (e) {
-      // في حال أي خطأ، حاول إعادة فتح القاعدة الأصلية حتى لا يبقى
-      // التطبيق بلا اتصال بقاعدة بيانات.
-      await AppDatabase.instance.reopen();
-      return BackupResult(success: false, error: e.toString());
+      await rollback.delete();
+      return BackupResult(success: true, filePath: path);
+    } catch (_) {
+      if (replaced &&
+          rollback != null &&
+          await rollback.exists() &&
+          dbPath != null) {
+        try {
+          await AppDatabase.instance.close();
+          for (final suffix in ['-wal', '-shm', '-journal']) {
+            final stale = File('$dbPath$suffix');
+            if (await stale.exists()) await stale.delete();
+          }
+          await rollback.rename(dbPath);
+        } catch (_) {
+          // Preserve the safety copy rather than deleting it on rollback failure.
+          scratch = null;
+        }
+      }
+      try {
+        if (closed) await AppDatabase.instance.reopen();
+      } catch (_) {}
+      return const BackupResult(
+          success: false,
+          error:
+              'لم تُستعد النسخة. تحقق من سلامة الملف وعبارة المرور وتوافق الإصدار.');
+    } finally {
+      _restoring = false;
+      if (scratch != null) await scratch.delete(recursive: true);
     }
   }
 }

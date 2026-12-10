@@ -41,9 +41,10 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
       if (mounted) {
         setState(() {
           _errors = result.errors;
-          _status = result.failed == 0
-              ? 'تمت المزامنة بنجاح'
-              : 'اكتملت مع وجود ${result.failed} أخطاء';
+          _status =
+              result.failed == 0 && result.errors.isEmpty && result.pulled > 0
+                  ? 'تمت المزامنة بنجاح'
+                  : 'المزامنة لم تكتمل؛ راجع التفاصيل';
         });
       }
     } catch (e) {
@@ -90,8 +91,8 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
         lastErrors = result.errors;
         await _refresh();
         if (mounted) {
-          setState(() => _status =
-              'رُفع $totalPushed من $queued — المتبقي $_pending');
+          setState(() =>
+              _status = 'رُفع $totalPushed من $queued — المتبقي $_pending');
         }
         if (_pending == 0 || result.pushed == 0) break;
       }
@@ -183,13 +184,20 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
           const SizedBox(height: 12),
           _errorBox('أخطاء آخر مزامنة', _errors),
         ],
+        if (_failed.any((entry) =>
+            (entry['last_error'] as String?)?.startsWith('تعارض دفعة:') == true)) ...[
+          const SizedBox(height: 12),
+          _errorBox('تعارض دفعة يحتاج إلى مراجعة', const [
+            'قارن الدفعة المعلقة بكشف السحابة مع مسؤول المالية. '
+                'إعادة المحاولة لا تستبدل السجل السحابي في حالة التعارض.',
+          ]),
+        ],
         if (_failed.isNotEmpty) ...[
           const SizedBox(height: 12),
           _errorBox(
             'أخطاء العمليات المعلقة',
             _failed
-                .map((r) =>
-                    '#${r['id']} ${r['table_name']} ${r['operation']} '
+                .map((r) => '#${r['id']} ${r['table_name']} ${r['operation']} '
                     '(محاولات: ${r['attempt_count']})\n${r['last_error']}')
                 .toList(),
           ),

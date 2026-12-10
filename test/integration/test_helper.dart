@@ -1,9 +1,19 @@
 import 'dart:io';
+import 'dart:math';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tam_mobile/core/database/app_database.dart';
+import 'package:tam_mobile/repositories/user_repository.dart';
+import 'package:tam_mobile/services/permission_service.dart';
+
+String _randomFixtureSecret() => base64UrlEncode(
+    List.generate(24, (_) => Random.secure().nextInt(256)));
+
+final fixtureAdminPassword = _randomFixtureSecret();
 
 const _pathProviderChannel = MethodChannel('plugins.flutter.io/path_provider');
 
@@ -28,27 +38,41 @@ Future<Directory> openFreshTestDatabase() async {
 
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
       .setMockMethodCallHandler(_pathProviderChannel, (call) async {
-    switch (call.method) {
-      case 'getTemporaryDirectory':
-      case 'getApplicationDocumentsDirectory':
-      case 'getApplicationSupportDirectory':
-        return tempDir.path;
-      default:
-        return null;
-    }
-  });
+        switch (call.method) {
+          case 'getTemporaryDirectory':
+          case 'getApplicationDocumentsDirectory':
+          case 'getApplicationSupportDirectory':
+            return tempDir.path;
+          default:
+            return null;
+        }
+      });
 
   // إغلاق أي اتصال سابق مفتوح من اختبار قبله (AppDatabase singleton).
   await AppDatabase.instance.close();
   AppDatabase.testDbPathOverride = dbPath;
 
   // يفتح قاعدة جديدة فارغة وينفّذ onCreate/seed الحقيقيَّين.
-  await AppDatabase.instance.database;
+  final db = await AppDatabase.instance.database;
+  for (final item in {'admin': 'administrator', 'finance': 'finance_secretary'}.entries) {
+    final salt = _randomFixtureSecret();
+    final password = item.key == 'admin' ? fixtureAdminPassword : _randomFixtureSecret();
+    await db.insert('users', {
+      'username': item.key, 'display_name': item.key,
+      'password_salt': salt,
+      'password_hash': sha256.convert(utf8.encode('$salt $password')).toString(),
+      'role': item.value, 'must_change_password': 1,
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+  // Repository tests run as an explicitly authorized fixture, never as anonymous.
+  PermissionService.currentUser = await UserRepository().getByUsername('admin');
 
   return tempDir;
 }
 
 Future<void> closeTestDatabase(Directory tempDir) async {
+  PermissionService.currentUser = null;
   await AppDatabase.instance.close();
   AppDatabase.testDbPathOverride = null;
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

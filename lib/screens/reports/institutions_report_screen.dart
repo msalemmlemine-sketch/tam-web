@@ -1,6 +1,11 @@
+import '../../services/xlsx_report_export.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/institution.dart';
+import '../../models/district.dart';
+import '../../models/app_role.dart';
+import '../../repositories/district_repository.dart';
+import '../../services/permission_service.dart';
 import '../../repositories/institution_repository.dart';
 import '../../services/export_service.dart';
 
@@ -8,18 +13,24 @@ class InstitutionsReportScreen extends StatefulWidget {
   const InstitutionsReportScreen({super.key});
 
   @override
-  State<InstitutionsReportScreen> createState() => _InstitutionsReportScreenState();
+  State<InstitutionsReportScreen> createState() =>
+      _InstitutionsReportScreenState();
 }
 
 class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
   final _repo = InstitutionRepository();
   final _exportService = ExportService();
   late Future<List<InstitutionAnalytics>> _future;
+  late final Future<List<District>> _districts;
+  int? _districtId;
+
+  void _load() => _future = _repo.getAnalytics(districtId: _districtId);
 
   @override
   void initState() {
     super.initState();
-    _future = _repo.getAnalytics();
+    _load();
+    _districts = DistrictRepository().getAll();
   }
 
   List<InstitutionAnalytics> _sorted(List<InstitutionAnalytics> rows) {
@@ -32,23 +43,23 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
   }
 
   List<String> get _headers => [
-        'المقاطعة',
-        'المؤسسة',
-        'إجمالي الطاقم',
-        'منتسبو APM',
-        'SIPES',
-        'SNES',
-        'نقابات أخرى',
-        'غير نقابيين',
-        'نسبة APM',
-        'الحالة التنافسية',
-      ];
+    'المقاطعة',
+    'المؤسسة',
+    'إجمالي الطاقم',
+    'منتسبو APM',
+    'SIPES',
+    'SNES',
+    'نقابات أخرى',
+    'غير نقابيين',
+    'نسبة APM',
+    'الحالة التنافسية',
+  ];
 
   String _getCompetitiveLabel(InstitutionAnalytics a) {
     final staff = a.institution.totalStaff;
     if (staff == 0) return 'بيانات غير مكتملة';
     final rate = a.tamPercentage ?? 0.0;
-    if (rate >= 50.0) return 'أغلبية مطلقة';
+    if (rate > 50.0) return 'أغلبية مطلقة';
     final maxRival = [
       a.institution.sipesMembers,
       a.institution.snesMembers,
@@ -76,9 +87,10 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
     ];
   }
 
-  Future<void> _exportCsv(List<InstitutionAnalytics> rows) async {
-    await _exportService.exportCsv(
-      fileName: 'التقرير_التحليلي_للمؤسسات.csv',
+  Future<void> _exportXlsx(List<InstitutionAnalytics> rows) async {
+    await const XlsxReportExport().share(
+          numericColumns: const {2, 3, 4, 5, 6, 7}, rightmostColumn: 1,
+      fileName: 'التقرير_التحليلي_للمؤسسات.xlsx',
       headers: _headers,
       rows: _sorted(rows).map(_rowValues).toList(),
     );
@@ -89,7 +101,10 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
     final tam = rows.fold<int>(0, (s, a) => s + a.tamMembers);
     final sipes = rows.fold<int>(0, (s, a) => s + a.institution.sipesMembers);
     final snes = rows.fold<int>(0, (s, a) => s + a.institution.snesMembers);
-    final other = rows.fold<int>(0, (s, a) => s + a.institution.otherUnionMembers);
+    final other = rows.fold<int>(
+      0,
+      (s, a) => s + a.institution.otherUnionMembers,
+    );
     final non = rows.fold<int>(0, (s, a) => s + a.institution.nonUnionStaff);
     final p = staff > 0 ? tam * 100 / staff : null;
     final otherUnions = sipes + snes + other;
@@ -132,51 +147,99 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
         appBar: AppBar(
           title: const Text('التقرير التحليلي للمؤسسات'),
           actions: [
-            FutureBuilder<List<InstitutionAnalytics>>(
-              future: _future,
-              builder: (context, snapshot) {
-                final rows = snapshot.data;
-                return Row(
-                  children: [
-                    IconButton(
-                      onPressed: rows == null ? null : () => _exportPdf(rows),
-                      icon: const Icon(Icons.picture_as_pdf_outlined),
-                      tooltip: 'تصدير PDF',
-                    ),
-                    IconButton(
-                      onPressed: rows == null ? null : () => _exportCsv(rows),
-                      icon: const Icon(Icons.table_chart_outlined),
-                      tooltip: 'تصدير CSV',
-                    ),
-                  ],
-                );
-              },
-            ),
+            if (PermissionService.can(Permission.exportLists))
+              FutureBuilder<List<InstitutionAnalytics>>(
+                future: _future,
+                builder: (context, snapshot) {
+                  final rows = snapshot.connectionState == ConnectionState.done
+                      ? snapshot.data
+                      : null;
+                  return Row(
+                    children: [
+                      IconButton(
+                        onPressed: rows == null ? null : () => _exportPdf(rows),
+                        icon: const Icon(Icons.picture_as_pdf_outlined),
+                        tooltip: 'تصدير PDF',
+                      ),
+                      IconButton(
+                        onPressed: rows == null ? null : () => _exportXlsx(rows),
+                        icon: const Icon(Icons.table_chart_outlined),
+                        tooltip: 'تصدير Excel (.xlsx)',
+                      ),
+                    ],
+                  );
+                },
+              ),
             IconButton(
-              onPressed: () => setState(() => _future = _repo.getAnalytics()),
+              onPressed: () => setState(_load),
               icon: const Icon(Icons.refresh_rounded),
               tooltip: 'تحديث البيانات',
             ),
           ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(64),
+            child: FutureBuilder<List<District>>(
+              future: _districts,
+              builder: (context, snapshot) => Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: DropdownButtonFormField<int>(
+                  value: _districtId,
+                  decoration: const InputDecoration(labelText: 'المقاطعة'),
+                  items: [
+                    const DropdownMenuItem<int>(child: Text('كل المقاطعات')),
+                    for (final d in snapshot.data ?? const <District>[])
+                      DropdownMenuItem<int>(value: d.id, child: Text(d.name)),
+                  ],
+                  onChanged: (id) => setState(() {
+                    _districtId = id;
+                    _load();
+                  }),
+                ),
+              ),
+            ),
+          ),
         ),
         body: FutureBuilder<List<InstitutionAnalytics>>(
           future: _future,
           builder: (context, snapshot) {
-            if (!snapshot.hasData) {
-              return const Center(child: CircularProgressIndicator());
-            }
             if (snapshot.hasError) {
               return Center(
-                child: Text('تعذر إنشاء التقرير: ${snapshot.error}'),
+                child: TextButton(
+                  onPressed: () => setState(_load),
+                  child: const Text('تعذّر تحميل التقرير. أعد المحاولة'),
+                ),
               );
             }
+            if (snapshot.connectionState != ConnectionState.done ||
+                !snapshot.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
             final rows = snapshot.data!;
-            final staff = rows.fold<int>(0, (s, a) => s + a.institution.totalStaff);
+            if (rows.isEmpty)
+              return const Center(
+                child: Text('لا توجد مؤسسات ضمن هذه التصفية'),
+              );
+            final staff = rows.fold<int>(
+              0,
+              (s, a) => s + a.institution.totalStaff,
+            );
             final tam = rows.fold<int>(0, (s, a) => s + a.tamMembers);
-            final sipes = rows.fold<int>(0, (s, a) => s + a.institution.sipesMembers);
-            final snes = rows.fold<int>(0, (s, a) => s + a.institution.snesMembers);
-            final other = rows.fold<int>(0, (s, a) => s + a.institution.otherUnionMembers);
-            final non = rows.fold<int>(0, (s, a) => s + a.institution.nonUnionStaff);
+            final sipes = rows.fold<int>(
+              0,
+              (s, a) => s + a.institution.sipesMembers,
+            );
+            final snes = rows.fold<int>(
+              0,
+              (s, a) => s + a.institution.snesMembers,
+            );
+            final other = rows.fold<int>(
+              0,
+              (s, a) => s + a.institution.otherUnionMembers,
+            );
+            final non = rows.fold<int>(
+              0,
+              (s, a) => s + a.institution.nonUnionStaff,
+            );
 
             final withTam = rows.where((a) => a.tamMembers > 0).toList();
             final withoutTam = rows.where((a) => a.tamMembers == 0).toList();
@@ -220,7 +283,8 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
                 const SizedBox(height: 24),
                 _buildSectionHeader(
                   title: 'المؤسسات الخالية من التمثيل (فرص التوسع)',
-                  subtitle: '${withoutTam.length} مؤسسة تستوجب خطة استقطاب ميدانية',
+                  subtitle:
+                      '${withoutTam.length} مؤسسة تستوجب خطة استقطاب ميدانية',
                   icon: Icons.radar_outlined,
                   color: Colors.amber.shade900,
                 ),
@@ -270,17 +334,26 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
               children: [
                 const Row(
                   children: [
-                    Icon(Icons.dashboard_customize_outlined,
-                        size: 20, color: Color(0xFF0D5344)),
+                    Icon(
+                      Icons.dashboard_customize_outlined,
+                      size: 20,
+                      color: Color(0xFF0D5344),
+                    ),
                     SizedBox(width: 8),
                     Text(
                       'لوحة المؤشرات القيادية الكبرى',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ],
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFE2EFEA),
                     borderRadius: BorderRadius.circular(20),
@@ -427,7 +500,7 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
       final s = row.institution.totalStaff;
       if (s == 0) continue;
       final rate = row.tamPercentage ?? 0.0;
-      if (rate >= 50.0) {
+      if (rate > 50.0) {
         majorityCount++;
       } else if (row.tamMembers > 0) {
         final maxRival = [
@@ -456,7 +529,11 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
         children: [
           const Row(
             children: [
-              Icon(Icons.analytics_outlined, color: Color(0xFF0D5344), size: 20),
+              Icon(
+                Icons.analytics_outlined,
+                color: Color(0xFF0D5344),
+                size: 20,
+              ),
               SizedBox(width: 6),
               Text(
                 'الرؤية الاستراتيجية وتوجيه الميدان',
@@ -472,7 +549,11 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
           Text(
             'تحالف APM يمتلك السيطرة المطلقة في $majorityCount مؤسسة، ويقود المشهد التنافسي في $competitiveCount مؤسسة أخرى. '
             'في المقابل، تمثل الكتلة غير المنتمية نقابياً ($nonUnion أستاذ بنسبة ${nonUnionRate.toStringAsFixed(1)}%) خزان التوسع الاستراتيجي الأول للتحالف.',
-            style: const TextStyle(fontSize: 12.5, height: 1.45, color: Colors.black87),
+            style: const TextStyle(
+              fontSize: 12.5,
+              height: 1.45,
+              color: Colors.black87,
+            ),
           ),
           const Divider(height: 20),
           const Text(
@@ -506,12 +587,19 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
         children: [
           const Text(
             '• ',
-            style: TextStyle(color: Color(0xFF0D5344), fontWeight: FontWeight.bold),
+            style: TextStyle(
+              color: Color(0xFF0D5344),
+              fontWeight: FontWeight.bold,
+            ),
           ),
           Expanded(
             child: RichText(
               text: TextSpan(
-                style: const TextStyle(fontSize: 12.5, color: Colors.black87, height: 1.35),
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Colors.black87,
+                  height: 1.35,
+                ),
                 children: [
                   TextSpan(
                     text: '$prefix ',
@@ -589,16 +677,19 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
       statusBadge = 'ريادة نسبية';
       statusColor = Colors.teal.shade800;
       final needed = ((staff / 2).ceil() - tam).clamp(1, staff);
-      tacticalAdvice = 'التحالف في الصدارة. استقطاب $needed فقط يحقق الأغلبية المطلقة.';
+      tacticalAdvice =
+          'التحالف في الصدارة. استقطاب $needed فقط يحقق الأغلبية المطلقة.';
     } else if (tam > 0) {
       statusBadge = 'منافسة متأخرة';
       statusColor = Colors.amber.shade900;
       final gap = topRivalCount - tam;
-      tacticalAdvice = 'الفارق $gap مع ${topRival['name']}. الوعاء المتاح: $nonUnion غير منخرط.';
+      tacticalAdvice =
+          'الفارق $gap مع ${topRival['name']}. الوعاء المتاح: $nonUnion غير منخرط.';
     } else {
       statusBadge = 'غير ممثلة';
       statusColor = Colors.red.shade700;
-      tacticalAdvice = 'المؤسسة شاغرة تماماً من التمثيل؛ مستهدفة بزيارة تواصل ميدانية.';
+      tacticalAdvice =
+          'المؤسسة شاغرة تماماً من التمثيل؛ مستهدفة بزيارة تواصل ميدانية.';
     }
 
     return Card(
@@ -619,11 +710,17 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
                 Expanded(
                   child: Text(
                     a.institution.name,
-                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 14.5,
+                    ),
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: statusColor.withOpacity(0.12),
                     borderRadius: BorderRadius.circular(4),
@@ -654,7 +751,10 @@ class _InstitutionsReportScreenState extends State<InstitutionsReportScreen> {
               ),
               child: Text(
                 'APM: $tam  |  SIPES: ${a.institution.sipesMembers}  |  SNES: ${a.institution.snesMembers}  |  أخرى: ${a.institution.otherUnionMembers}  |  غير نقابيين: $nonUnion',
-                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             const SizedBox(height: 8),

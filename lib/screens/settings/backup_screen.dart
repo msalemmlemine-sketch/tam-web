@@ -1,6 +1,6 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:share_plus/share_plus.dart';
 
 import '../../services/backup_service.dart';
@@ -17,15 +17,62 @@ class _BackupScreenState extends State<BackupScreen> {
   bool _busy = false;
   String? _message;
 
+  Future<String?> _passphrase({required bool creating}) async {
+    var value = '';
+    var repeat = '';
+    return showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text(creating ? 'تشفير النسخة' : 'فتح النسخة المشفّرة'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (creating)
+                const Text(
+                    'اختر عبارة مرور مستقلة من 12 حرفًا على الأقل. احتفظ بها في مكان آمن، فلا يمكن استردادها من التطبيق.'),
+              TextField(
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(labelText: 'عبارة المرور'),
+                  onChanged: (s) => update(() => value = s)),
+              if (creating)
+                TextField(
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration:
+                        const InputDecoration(labelText: 'تأكيد العبارة'),
+                    onChanged: (s) => update(() => repeat = s)),
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('إلغاء')),
+            FilledButton(
+                onPressed: (creating
+                        ? value.length >= 12 && repeat == value
+                        : value.isNotEmpty)
+                    ? () => Navigator.pop(context, value)
+                    : null,
+                child: Text(creating ? 'تشفير' : 'متابعة')),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _createBackup() async {
+    final password = await _passphrase(creating: true);
+    if (!mounted || password == null) return;
     setState(() {
       _busy = true;
       _message = null;
     });
-    final result = await _backupService.createBackup();
-    setState(() => _busy = false);
-
+    final result = await _backupService.createBackup(password: password);
     if (!mounted) return;
+    setState(() => _busy = false);
     if (result.success) {
       await SharePlus.instance.share(
         ShareParams(
@@ -46,7 +93,11 @@ class _BackupScreenState extends State<BackupScreen> {
     if (picked.isEmpty || picked.single.path == null) return;
     final path = picked.single.path!;
 
-    final isValid = await _backupService.isValidSqliteFile(path);
+    if (!mounted) return;
+    final encrypted =
+        await _backupService.isEncrypted(path).catchError((_) => false);
+    final isValid = encrypted || await _backupService.isValidSqliteFile(path);
+    if (!mounted) return;
     if (!isValid) {
       setState(() => _message = 'الملف المختار ليس نسخة قاعدة بيانات صالحة');
       return;
@@ -60,7 +111,8 @@ class _BackupScreenState extends State<BackupScreen> {
       builder: (context) => AlertDialog(
         title: const Text('تأكيد الاستعادة'),
         content: Text(
-          'حجم الملف: $sizeKb كيلوبايت.\n\n'
+          'حجم الملف: $sizeKb كيلوبايت.\n'
+          '${encrypted ? '' : 'الملف نسخة قديمة غير مشفّرة.\n'}\n'
           'سيتم استبدال جميع البيانات الحالية بهذه النسخة. '
           'سيُنشأ تلقائيًا نسخة أمان من البيانات الحالية قبل الاستبدال.\n\n'
           'هل تريد المتابعة؟',
@@ -75,10 +127,13 @@ class _BackupScreenState extends State<BackupScreen> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
+    final password = encrypted ? await _passphrase(creating: false) : null;
+    if (!mounted || (encrypted && password == null)) return;
 
     setState(() => _busy = true);
-    final result = await _backupService.restoreBackup(path);
+    final result = await _backupService.restoreBackup(path, password: password);
+    if (!mounted) return;
     setState(() {
       _busy = false;
       _message = result.success
@@ -94,16 +149,7 @@ class _BackupScreenState extends State<BackupScreen> {
         appBar: AppBar(title: const Text('النسخ الاحتياطي والاستعادة')),
         body: const Padding(
           padding: EdgeInsets.all(16),
-          child: Card(
-            child: ListTile(
-              leading: Icon(Icons.cloud_done_outlined),
-              title: Text('بياناتك محفوظة في السحابة'),
-              subtitle: Text(
-                  'في نسخة الويب تُحفظ البيانات وتُزامَن تلقائيًا مع الخادم، '
-                  'لذلك لا حاجة لنسخ احتياطي يدوي. النسخ والاستعادة بالملفات '
-                  'متاحان في تطبيق الأندرويد.'),
-            ),
-          ),
+          child: Text('النسخ الاحتياطي المشفّر والاستعادة متاحان في تطبيق أندرويد فقط. راجع حالة المزامنة قبل مسح بيانات المتصفح؛ التغييرات غير المزامنة قد تضيع.'),
         ),
       );
     }
@@ -118,7 +164,8 @@ class _BackupScreenState extends State<BackupScreen> {
               child: ListTile(
                 leading: const Icon(Icons.backup_outlined),
                 title: const Text('إنشاء نسخة احتياطية'),
-                subtitle: const Text('يُنشئ ملف .db يمكن مشاركته عبر أي تطبيق آخر على الجهاز'),
+                subtitle:
+                    const Text('يُنشئ ملف .tambak مشفّرًا بعبارة مرور تختارها'),
                 onTap: _busy ? null : _createBackup,
               ),
             ),

@@ -96,7 +96,7 @@ class FundRepository {
   Future<int?> earliestActivityYear() async {
     final db = await _db;
     final subYear = Sqflite.firstIntValue(await db.rawQuery(
-      'SELECT MIN(payment_year) FROM subscription_payments',
+      'SELECT MIN(payment_year) FROM subscription_payments WHERE voided_at IS NULL',
     ));
     final expRows = await db.rawQuery(
       "SELECT MIN(CAST(SUBSTR(expense_date,1,4) AS INTEGER)) AS y FROM regional_expenses",

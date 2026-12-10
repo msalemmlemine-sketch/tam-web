@@ -1,69 +1,79 @@
-name: نشر نسخة الويب
+name: TAM Web build and deploy
 
-# يبني التطبيق كموقع ويب وينشره على GitHub Pages، فيُفتح من أي هاتف عبر
-# رابط واحد دون تثبيت. يعمل عند كل push إلى main، أو يدويًا من تبويب Actions.
-# تفعيل لمرة واحدة: Settings ← Pages ← Source: GitHub Actions
 on:
   push:
-    branches: [main]
-  workflow_dispatch: {}
+    branches: [main, dot/tam-web-parity]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to production (main only, after database approval)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
-  build:
+  validate:
     runs-on: ubuntu-latest
     steps:
-      - name: سحب الكود
-        uses: actions/checkout@v4
-
-      - name: تثبيت Flutter
-        uses: subosito/flutter-action@v2
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
         with:
           channel: stable
-
-      - name: توليد مجلد web (يطابق نسخة Flutter الحالية)
-        run: flutter create --platforms=web --org com.tam.mobile .
-
-      - name: flutter pub get
-        run: flutter pub get
-
-      - name: تجهيز SQLite للمتصفح (sqlite3.wasm)
-        run: dart run sqflite_common_ffi_web:setup
-
-      - name: توليد أيقونات الويب
-        run: dart run flutter_launcher_icons -f web_launcher_icons.yaml
-
-      - name: ضبط index.html وmanifest (عربي RTL)
-        run: python3 tools/configure_web.py
-
-      - name: بناء الويب (release)
-        # --base-href ضروري لأن GitHub Pages يخدم الموقع تحت /اسم-المستودع/
-        run: >
-          flutter build web --release
-          --base-href "/${{ github.event.repository.name }}/"
-          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
-          --dart-define=SUPABASE_PUBLISHABLE_KEY=${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-
-      - name: رفع الموقع
-        uses: actions/upload-pages-artifact@v3
+          flutter-version: '3.50.2'
+      - name: Generate browser shell and SQLite assets
+        run: bash tools/prepare_web.sh
+      - name: Run Flutter test suite
+        run: flutter test --no-pub
+      - name: Build isolated preview
+        run: flutter build web --no-pub --release --no-web-resources-cdn --base-href /
+      - name: Upload isolated preview (no real backend)
+        uses: actions/upload-artifact@v4
         with:
+          name: tam-web-preview
           path: build/web
+          retention-days: 7
 
-  deploy:
-    needs: build
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
+    needs: validate
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     steps:
-      - name: نشر على GitHub Pages
-        id: deployment
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.2'
+      - run: bash tools/prepare_web.sh
+      - name: Build production web client
+        env:
+          BASE_HREF: '/${{ github.event.repository.name }}/'
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          DART_DEFINES="$(mktemp)"
+          trap 'rm -f "$DART_DEFINES"' EXIT
+          python3 tools/validate_web_config.py "$DART_DEFINES"
+          flutter build web --no-pub --release --no-web-resources-cdn --base-href "$BASE_HREF" --dart-define-from-file "$DART_DEFINES"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+      - id: deployment
         uses: actions/deploy-pages@v4

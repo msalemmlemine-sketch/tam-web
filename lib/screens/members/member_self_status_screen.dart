@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../widgets/payment_receipt_button.dart';
+import 'member_name.dart';
 
 import '../../models/institution.dart';
 import '../../models/member.dart';
@@ -8,13 +10,15 @@ import '../../repositories/member_repository.dart';
 import '../../repositories/subscription_repository.dart';
 import '../../services/auth_service.dart';
 import '../../services/permission_service.dart';
-import '../../services/subscription_calculator.dart';
+import '../../services/report_service.dart';
+import '../../services/subscription_ledger.dart';
 import '../auth/change_password_screen.dart';
 import '../auth_gate.dart';
 
-/// شاشة "وضعيتي المالية" — الحساب الذاتي للمنتسب. للقراءة فقط.
-/// الحساب: بداية الاشتراك ثابتة 1-1-2026، والمبلغ الشهري 100،
-/// ويُحسب الشهر الحالي مقدمًا من يوم 1.
+/// شاشة "وضعيتي المالية" — الحساب الذاتي للمنتسب. للقراءة فقط:
+/// لا تعديل ولا تجميد ولا أرشفة ولا حذف، فقط عرض نفس الأرقام التي
+/// يراها الإداري في تفاصيل المنتسب (المستحق/المدفوع/المتبقي وسجل
+/// الدفعات).
 class MemberSelfStatusScreen extends StatefulWidget {
   const MemberSelfStatusScreen({super.key});
 
@@ -26,10 +30,7 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
   final _memberRepo = MemberRepository();
   final _institutionRepo = InstitutionRepository();
   final _subRepo = SubscriptionRepository();
-  static const _calculator = SubscriptionCalculator();
-
-  static const double _monthlyAmount = 100.0;
-  static final DateTime _subscriptionStart = DateTime(2026, 1, 1);
+  final _reportService = ReportService();
 
   late Future<_SelfData?> _future;
 
@@ -46,28 +47,13 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
     if (member == null) return null;
     final institution = await _institutionRepo.getById(member.institutionId);
     final payments = await _subRepo.paymentsForMember(memberId);
-    final totalPaid = await _subRepo.totalSubscriptionPaidByMember(memberId);
-
-    final months = _calculator.monthsElapsed(
-      firstDueDate: _subscriptionStart,
-      referenceDate: DateTime.now(),
-      statusDate:
-          member.statusDate != null ? DateTime.parse(member.statusDate!) : null,
-      isActive: member.membershipStatus == 'active',
-    );
-    final totalDue = _calculator.totalDue(
-        monthsElapsed: months, monthlyAmount: _monthlyAmount);
-    final remaining =
-        _calculator.remainingBalance(totalDue: totalDue, totalPaid: totalPaid);
+    final ledger = await _reportService.ledgerForMember(member);
 
     return _SelfData(
       member: member,
       institution: institution,
       payments: payments,
-      totalPaid: totalPaid,
-      totalDue: totalDue,
-      remaining: remaining,
-      monthsElapsed: months,
+      ledger: ledger,
     );
   }
 
@@ -81,21 +67,27 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
             onSelected: (value) async {
               final user = PermissionService.currentUser;
               if (value == 'password' && user != null) {
-                await Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) =>
-                      ChangePasswordScreen(userId: user.id, isForced: false),
-                ));
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        ChangePasswordScreen(userId: user.id, isForced: false),
+                  ),
+                );
               } else if (value == 'logout') {
                 await AuthService().logout();
                 if (context.mounted) {
                   Navigator.of(context).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const AuthGate()),
-                      (route) => false);
+                    MaterialPageRoute(builder: (_) => const AuthGate()),
+                    (route) => false,
+                  );
                 }
               }
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'password', child: Text('تغيير كلمة المرور')),
+              PopupMenuItem(
+                value: 'password',
+                child: Text('تغيير كلمة المرور'),
+              ),
               PopupMenuItem(value: 'logout', child: Text('تسجيل الخروج')),
             ],
           ),
@@ -104,6 +96,14 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
       body: FutureBuilder<_SelfData?>(
         future: _future,
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: TextButton(
+                onPressed: () => setState(() => _future = _load()),
+                child: const Text('تعذّر تحميل الوضعية المالية. أعد المحاولة'),
+              ),
+            );
+          }
           if (!snapshot.hasData &&
               snapshot.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
@@ -111,11 +111,14 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
           final data = snapshot.data;
           if (data == null) {
             return const Center(
-                child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text('تعذّر العثور على بيانات المنتسب المرتبطة بهذا الحساب.',
-                  textAlign: TextAlign.center),
-            ));
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'تعذّر العثور على بيانات المنتسب المرتبطة بهذا الحساب.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
           }
           final m = data.member;
           return RefreshIndicator(
@@ -127,10 +130,14 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text(m.name, style: Theme.of(context).textTheme.headlineSmall),
+                MemberName(m.name,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                    maxLines: 2),
                 const SizedBox(height: 4),
-                Text(data.institution?.name ?? '—',
-                    style: Theme.of(context).textTheme.bodyMedium),
+                Text(
+                  data.institution?.name ?? '—',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
                 const SizedBox(height: 16),
                 Card(
                   child: Padding(
@@ -153,44 +160,68 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('حالة الاشتراك',
-                            style: Theme.of(context).textTheme.titleMedium),
+                        Text(
+                          'حالة الاشتراك',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                         const SizedBox(height: 8),
-                        _row('الأشهر المستحقة', '${data.monthsElapsed}'),
-                        _row('إجمالي المستحق',
-                            '${data.totalDue.toStringAsFixed(0)} أوقية'),
-                        _row('إجمالي المدفوع',
-                            '${data.totalPaid.toStringAsFixed(0)} أوقية'),
-                        _row('المتبقي',
-                            '${data.remaining.toStringAsFixed(0)} أوقية',
-                            valueColor: data.remaining > 0
-                                ? Colors.red.shade700
-                                : Colors.green.shade700),
+                        _row('الأشهر المستحقة', '${data.ledger.months.length}'),
+                        _row('إجمالي المستحق', '${data.ledger.due} أوقية'),
+                        _row(
+                          'المسدّد من المستحق',
+                          '${data.ledger.settled} أوقية',
+                        ),
+                        _row(
+                          'دفعات الاشتراك المستلمة',
+                          '${data.ledger.received} أوقية',
+                        ),
+                        if (data.ledger.unallocated != 0)
+                          _row(
+                            'مبلغ غير مخصص للأشهر',
+                            '${data.ledger.unallocated} أوقية',
+                          ),
+                        _row(
+                          'المتبقي',
+                          '${data.ledger.remaining} أوقية',
+                          valueColor: data.ledger.remaining > 0
+                              ? Colors.red.shade700
+                              : Colors.green.shade700,
+                        ),
                       ],
                     ),
                   ),
                 ),
                 const SizedBox(height: 12),
-                Text('سجل الدفعات',
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  'سجل الدفعات',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 if (data.payments.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Text('لا توجد دفعات مسجَّلة بعد'),
                   )
                 else
-                  ...data.payments.map((p) => Card(
-                        child: ListTile(
-                          title: Text(
-                              '${p.subscriptionAmount.toStringAsFixed(0)} أوقية'),
-                          subtitle: Text('سنة ${p.paymentYear}'
-                              '${p.paymentMonth != null ? ' — شهر ${p.paymentMonth}' : ''}'
-                              '${p.paymentDate != null ? ' — ${p.paymentDate}' : ''}'),
-                          trailing: p.directToExecutive
-                              ? const Chip(label: Text('مباشر للتنفيذي'))
-                              : null,
+                  ...data.payments.map(
+                    (p) => Card(
+                      child: ListTile(
+                        title: Text(
+                          '${p.subscriptionAmount.toStringAsFixed(0)} أوقية',
                         ),
-                      )),
+                        subtitle: Text(
+                          'سنة ${p.paymentYear}'
+                          '${p.paymentMonth != null ? ' — شهر ${p.paymentMonth}' : ''}'
+                          '${p.paymentDate != null ? ' — ${p.paymentDate}' : ''}',
+                        ),
+                        trailing:
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (p.directToExecutive)
+                            const Chip(label: Text('مباشر للتنفيذي')),
+                          PaymentReceiptButton(paymentId: p.id),
+                        ]),
+                      ),
+                    ),
+                  ),
               ],
             ),
           );
@@ -205,8 +236,10 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(label, style: const TextStyle(color: Colors.grey)),
-            Text(value,
-                style: TextStyle(fontWeight: FontWeight.w600, color: valueColor)),
+            Text(
+              value,
+              style: TextStyle(fontWeight: FontWeight.w600, color: valueColor),
+            ),
           ],
         ),
       );
@@ -223,18 +256,12 @@ class _SelfData {
   final Member member;
   final Institution? institution;
   final List<SubscriptionPayment> payments;
-  final double totalPaid;
-  final double totalDue;
-  final double remaining;
-  final int monthsElapsed;
+  final SubscriptionLedger ledger;
 
   _SelfData({
     required this.member,
     required this.institution,
     required this.payments,
-    required this.totalPaid,
-    required this.totalDue,
-    required this.remaining,
-    required this.monthsElapsed,
+    required this.ledger,
   });
 }

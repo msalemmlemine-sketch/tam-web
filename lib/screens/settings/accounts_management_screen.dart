@@ -5,27 +5,15 @@ import '../../repositories/user_repository.dart';
 import '../../services/admin_users_service.dart';
 import '../../services/cloud_config.dart';
 import '../../services/permission_service.dart';
+import '../../services/institution_rep_service.dart';
 
-/// شاشة إدارة الحسابات — محمية بصلاحية [Permission.manageSettings]،
-/// أي المدير (administrator) فقط وفق RolePermissions الحالية.
-///
-/// ملاحظة تصميمية مهمة: في وضع السحابة (CloudConfig.enabled)، صف
-/// `users` المحلي هو نسخة مخزَّنة (cache) من حساب Supabase الحقيقي؛
-/// لذلك:
-/// - "الحذف" يصبح "تعطيل" (is_active = 0) بدل حذف فعلي، لأن الحذف
-///   الحقيقي من Supabase Auth يتطلب مفتاح service_role السري الذي
-///   لا يمكن وضعه داخل التطبيق (قرار صريح مع المستخدم: الاقتصار على
-///   التعطيل بدل نشر Edge Function حاليًا).
-/// - "إعادة تعيين كلمة المرور" لحساب *آخر غير حسابك* غير متاحة في
-///   وضع السحابة إطلاقًا (نفس سبب الحذف)، وأيضًا لا يمكن الاعتماد
-///   على "استعادة عبر البريد" لأن أسماء المستخدمين هنا تُحوَّل إلى
-///   بريد وهمي (user@tam.local) لا يستقبل رسائل حقيقية. الزر يظهر
-///   معطّلاً مع توضيح بدل كسر الميزة بصمت.
+/// Role, access status and temporary credentials; no permanent deletion.
 class AccountsManagementScreen extends StatefulWidget {
   const AccountsManagementScreen({super.key});
 
   @override
-  State<AccountsManagementScreen> createState() => _AccountsManagementScreenState();
+  State<AccountsManagementScreen> createState() =>
+      _AccountsManagementScreenState();
 }
 
 class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
@@ -33,6 +21,9 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
   final _admin = AdminUsersService();
   List<AppUser> _users = [];
   bool _busy = true;
+  final _representatives = InstitutionRepService();
+  Map<String, String> _repAssignments = {};
+  bool _repAvailable = false;
 
   @override
   void initState() {
@@ -41,59 +32,227 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
       // حماية إضافية دفاعية — الوصول الطبيعي إلى هذه الشاشة أصلًا
       // محجوب من قائمة "المزيد" لغير المدير، لكن لا ضرر من تكرار
       // التحقق هنا تحسبًا لأي طريقة وصول أخرى مستقبلية.
-      WidgetsBinding.instance.addPostFrameCallback((_) => Navigator.of(context).pop());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => Navigator.of(context).pop(),
+      );
       return;
     }
     _load();
   }
 
+  void _notify(String message) {
+    if (mounted)
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> _load() async {
+    if (!mounted) return;
+    setState(() {
+      _busy = true;
+      _repAvailable = false;
+      _repAssignments = {};
+    });
+    try {
+      if (CloudConfig.enabled) {
+        await _repo.syncProfilesFromCloud();
+      } else {
+        await _repo.backfillLocalMemberAccounts();
+      }
+      final users = await _repo.getAll();
+      Map<String, String> assigned = {};
+      bool ready = false;
+      if (CloudConfig.enabled) {
+        try {
+          assigned = await _representatives.assignments();
+          ready = true;
+        } catch (_) {
+          // Existing accounts still work before the new SQL is deployed.
+        }
+      }
+      if (mounted)
+        setState(() {
+          _users = users;
+          _repAssignments = assigned;
+          _repAvailable = ready;
+        });
+    } catch (_) {
+      final users = await _repo.getAll();
+      if (mounted) setState(() => _users = users);
+      _notify('تعذّر تحديث قائمة الحسابات من المصدر. ستظهر آخر قائمة محفوظة.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _toggleRepresentative(
+    AppUser user, {
+    String? selectedScope,
+  }) async {
+    final account = user.cloudUserId;
+    if (account == null || user.role != AppRole.member || !user.isActive) {
+      _notify('يلزم حساب منتسب نشط مرتبط بالسحابة.');
+      return;
+    }
+    final choice =
+        selectedScope ??
+        await showModalBottomSheet<String>(
+          context: context,
+          builder: (ctx) => SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  title: const Text('ممثل المؤسسة'),
+                  onTap: () => Navigator.pop(ctx, 'institution'),
+                ),
+                ListTile(
+                  title: const Text('ممثل المقاطعة'),
+                  onTap: () => Navigator.pop(ctx, 'district'),
+                ),
+                ListTile(
+                  title: const Text('إلغاء التمثيل'),
+                  onTap: () => Navigator.pop(ctx, 'revoke'),
+                ),
+              ],
+            ),
+          ),
+        );
+    if (choice == null || !mounted) return;
+    final enabled = choice != 'revoke';
+    final scopeName = choice == 'district' ? 'المقاطعة' : 'المؤسسة';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(enabled ? 'تعيين ممثل $scopeName؟' : 'إلغاء التمثيل؟'),
+        content: Text(
+          enabled
+              ? 'سيتمكن ${user.displayName} من الاطلاع على أسماء المنتسبين والدفعات والديون ضمن $scopeName المرتبطة به فقط، بلا تعديل.'
+              : 'سيعود الحساب إلى الاطلاع على وضعيته الشخصية فقط.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأكيد'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _busy = true);
-    final users = await _repo.getAll();
-    if (mounted) setState(() { _users = users; _busy = false; });
+    try {
+      await _representatives.assign(
+        account,
+        enabled,
+        scope: enabled ? choice : "institution",
+      );
+      await _load();
+      _notify(enabled ? 'تم تعيين ممثل $scopeName' : 'تم إلغاء التمثيل');
+    } catch (_) {
+      if (mounted) setState(() => _busy = false);
+      _notify(
+        'تعذر التعيين: تحقق من ارتباط الحساب بمنتسب نشط وصلاحية المدير والمزامنة.',
+      );
+    }
   }
 
   Future<void> _toggleActive(AppUser user) async {
     final wantActive = !user.isActive;
-
-    if (CloudConfig.enabled && user.cloudUserId != null) {
-      setState(() => _busy = true);
-      final error = wantActive
-          ? await _admin.enableUser(user.cloudUserId!)
-          : await _admin.disableUser(user.cloudUserId!);
-      if (error != null) {
-        setState(() => _busy = false);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
-        }
-        return;
-      }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(wantActive ? 'تفعيل الحساب؟' : 'تعطيل الحساب؟'),
+        content: Text(
+          wantActive
+              ? 'سيستعيد ${user.displayName} إمكانية الدخول.'
+              : 'سيُمنع ${user.displayName} من الدخول، دون حذف بياناته أو دفعاته.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('تأكيد'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await _repo.setActive(user.id, wantActive);
+      await _load();
+    } catch (error) {
+      if (mounted) setState(() => _busy = false);
+      _notify(
+        error is StateError
+            ? error.message
+            : 'تعذّر تعديل حالة الحساب. لم يؤكّد الخادم الحفظ.',
+      );
     }
-
-    // تُحدَّث النسخة المحلية دومًا (سواء نجح استدعاء السحابة أو كان
-    // التطبيق أصلًا في الوضع المحلي البحت) حتى تعكس الواجهة الحالة
-    // الجديدة فورًا دون انتظار مزامنة لاحقة.
-    await _repo.setActive(user.id, wantActive);
-    await _load();
   }
 
   Future<void> _changeRole(AppUser user) async {
-    final role = await showModalBottomSheet<AppRole>(
+    final choice = await showModalBottomSheet<String>(
       context: context,
       builder: (context) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final r in AppRole.values)
-            ListTile(
-              title: Text(r.label),
-              trailing: user.role == r ? const Icon(Icons.check_rounded) : null,
-              onTap: () => Navigator.of(context).pop(r),
-            ),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final r in AppRole.values)
+              if (r != AppRole.member ||
+                  user.memberId != null ||
+                  user.role == AppRole.member)
+                ListTile(
+                  title: Text(r.label),
+                  trailing: user.role == r
+                      ? const Icon(Icons.check_rounded)
+                      : null,
+                  onTap: () => Navigator.of(context).pop(r.key),
+                ),
+            if (user.role == AppRole.member && user.isActive) ...[
+              ListTile(
+                title: const Text('ممثل المؤسسة'),
+                onTap: () => Navigator.of(context).pop('institution'),
+              ),
+              ListTile(
+                title: const Text('ممثل المقاطعة'),
+                onTap: () => Navigator.of(context).pop('district'),
+              ),
+              ListTile(
+                title: const Text('إلغاء التمثيل'),
+                onTap: () => Navigator.of(context).pop('revoke'),
+              ),
+            ],
+          ],
+        ),
       ),
     );
-    if (role == null || role == user.role) return;
-    await _repo.updateRole(user.id, role);
-    await _load();
+    if (choice == null || !mounted) return;
+    if (const {'institution', 'district', 'revoke'}.contains(choice)) {
+      await _toggleRepresentative(user, selectedScope: choice);
+      return;
+    }
+    final role = AppRoleX.fromKey(choice);
+    if (role == user.role) return;
+    setState(() => _busy = true);
+    try {
+      await _repo.updateRole(user.id, role);
+      await _load();
+    } catch (error) {
+      if (mounted) setState(() => _busy = false);
+      _notify(
+        error is StateError
+            ? error.message
+            : 'تعذّر تغيير الدور. لم يؤكّد الخادم الحفظ.',
+      );
+    }
   }
 
   Future<void> _resetPassword(AppUser user) async {
@@ -101,76 +260,52 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
     final newPassword = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('كلمة مرور جديدة لـ ${user.displayName}'),
+        title: Text('كلمة مرور مؤقتة لـ ${user.displayName}'),
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'كلمة المرور الجديدة (6 أحرف على الأقل)', border: OutlineInputBorder()),
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: '8 أحرف على الأقل؛ لا تستخدم رقم الهاتف',
+            border: OutlineInputBorder(),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('إلغاء')),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('إلغاء'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            onPressed: () => Navigator.of(context).pop(controller.text),
             child: const Text('حفظ'),
           ),
         ],
       ),
     );
-    if (newPassword == null || newPassword.length < 6) return;
-
+    if (!mounted || newPassword == null || newPassword.length < 8) return;
     setState(() => _busy = true);
-
-    if (CloudConfig.enabled && user.cloudUserId != null) {
-      final error = await _admin.resetPassword(user.cloudUserId!, newPassword);
-      setState(() => _busy = false);
-      if (error != null) {
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
-        return;
+    try {
+      if (CloudConfig.enabled) {
+        if (user.cloudUserId == null)
+          throw StateError('هذا الحساب ينتظر التجهيز السحابي.');
+        final error = await _admin.resetPassword(
+          user.cloudUserId!,
+          newPassword,
+        );
+        if (error != null) throw StateError(error);
+      } else {
+        await _repo.issueLocalTemporaryPassword(user.id, newPassword);
       }
-    } else {
-      await _repo.updateLocalPassword(user.id, newPassword);
-      setState(() => _busy = false);
-    }
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تم تغيير كلمة مرور ${user.displayName}. أبلغه بها.')),
+      await _load();
+      _notify('تم ضبط كلمة مرور مؤقتة. سلّمها لصاحب الحساب عبر قناة آمنة.');
+    } catch (error) {
+      if (mounted) setState(() => _busy = false);
+      _notify(
+        error is StateError
+            ? error.message
+            : 'تعذّر تعيين كلمة المرور المؤقتة.',
       );
     }
-  }
-
-  Future<void> _deleteOrDisable(AppUser user) async {
-    final isCloudUser = CloudConfig.enabled && user.cloudUserId != null;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('حذف الحساب نهائيًا؟'),
-        content: const Text('سيُحذف الحساب نهائيًا (بما فيه بيانات الدخول) ولا يمكن التراجع عن هذا الإجراء.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('إلغاء')),
-          FilledButton.tonal(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: FilledButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-            child: const Text('حذف نهائيًا'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-
-    setState(() => _busy = true);
-
-    if (isCloudUser) {
-      final error = await _admin.deleteUser(user.cloudUserId!);
-      if (error != null) {
-        setState(() => _busy = false);
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
-        return;
-      }
-    }
-
-    await _repo.deleteLocalUser(user.id);
-    await _load();
   }
 
   Future<void> _createAccount() async {
@@ -184,7 +319,9 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
       isScrollControlled: true,
       builder: (context) => Padding(
         padding: EdgeInsets.only(
-          left: 16, right: 16, top: 16,
+          left: 16,
+          right: 16,
+          top: 16,
           bottom: MediaQuery.of(context).viewInsets.bottom + 16,
         ),
         child: StatefulBuilder(
@@ -194,17 +331,44 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
             children: [
               Text('حساب جديد', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 12),
-              TextField(controller: usernameController, decoration: const InputDecoration(labelText: 'اسم المستخدم', border: OutlineInputBorder())),
+              TextField(
+                controller: usernameController,
+                decoration: const InputDecoration(
+                  labelText: 'اسم المستخدم',
+                  border: OutlineInputBorder(),
+                ),
+              ),
               const SizedBox(height: 8),
-              TextField(controller: displayNameController, decoration: const InputDecoration(labelText: 'الاسم الظاهر', border: OutlineInputBorder())),
+              TextField(
+                controller: displayNameController,
+                decoration: const InputDecoration(
+                  labelText: 'الاسم الظاهر',
+                  border: OutlineInputBorder(),
+                ),
+              ),
               const SizedBox(height: 8),
-              TextField(controller: passwordController, decoration: const InputDecoration(labelText: 'كلمة المرور', border: OutlineInputBorder())),
+              TextField(
+                controller: passwordController,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'كلمة المرور',
+                  border: OutlineInputBorder(),
+                ),
+              ),
               const SizedBox(height: 8),
               DropdownButtonFormField<AppRole>(
                 value: selectedRole,
-                decoration: const InputDecoration(labelText: 'الدور', border: OutlineInputBorder()),
-                items: [for (final r in AppRole.values) DropdownMenuItem(value: r, child: Text(r.label))],
-                onChanged: (r) => setSheetState(() => selectedRole = r ?? selectedRole),
+                decoration: const InputDecoration(
+                  labelText: 'الدور',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final r in AppRole.values)
+                    if (r != AppRole.member)
+                      DropdownMenuItem(value: r, child: Text(r.label)),
+                ],
+                onChanged: (r) =>
+                    setSheetState(() => selectedRole = r ?? selectedRole),
               ),
               const SizedBox(height: 16),
               FilledButton(
@@ -221,19 +385,21 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
     final username = usernameController.text.trim();
     final displayName = displayNameController.text.trim();
     final password = passwordController.text.trim();
-    if (username.isEmpty || displayName.isEmpty || password.length < 4) {
+    if (username.isEmpty || displayName.isEmpty || password.length < 8) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('يلزم اسم مستخدم واسم ظاهر وكلمة مرور من 4 أحرف على الأقل')),
+          const SnackBar(
+            content: Text(
+              'يلزم اسم مستخدم واسم ظاهر وكلمة مرور من 8 أحرف على الأقل',
+            ),
+          ),
         );
       }
       return;
     }
     try {
       if (CloudConfig.enabled) {
-        final email = username.contains('@') ? username : '$username@tam.local';
         final error = await _admin.createUser(
-          email: email,
           password: password,
           username: username,
           displayName: displayName,
@@ -241,7 +407,8 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
         );
         if (error != null) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(error)));
           }
           return;
         }
@@ -257,7 +424,11 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر إنشاء الحساب — ربما اسم المستخدم مستخدم مسبقًا. ($e)')),
+          SnackBar(
+            content: Text(
+              'تعذر إنشاء الحساب — ربما اسم المستخدم مستخدم مسبقًا. ($e)',
+            ),
+          ),
         );
       }
     }
@@ -268,7 +439,12 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('إدارة الحسابات'),
-        actions: [IconButton(onPressed: _createAccount, icon: const Icon(Icons.person_add_alt_1_rounded))],
+        actions: [
+          IconButton(
+            onPressed: _busy ? null : _createAccount,
+            icon: const Icon(Icons.person_add_alt_1_rounded),
+          ),
+        ],
       ),
       body: _busy
           ? const Center(child: CircularProgressIndicator())
@@ -276,37 +452,94 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
               onRefresh: _load,
               child: ListView.separated(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-                itemCount: _users.length,
+                itemCount:
+                    _users.length +
+                    (CloudConfig.enabled && !_repAvailable ? 1 : 0),
                 separatorBuilder: (_, __) => const SizedBox(height: 6),
                 itemBuilder: (context, index) {
+                  if (CloudConfig.enabled && !_repAvailable) {
+                    if (index == 0)
+                      return const Card(
+                        child: ListTile(
+                          title: Text('تعذر تحميل تصنيفات الممثلين'),
+                          subtitle: Text(
+                            'يمكن اختيار التصنيف مباشرة؛ سيؤكد الخادم الحفظ أو يعرض رسالة خطأ.',
+                          ),
+                        ),
+                      );
+                    index--;
+                  }
                   final user = _users[index];
+                  final isSelf = user.id == PermissionService.currentUser?.id;
+                  final institution = _repAssignments[user.cloudUserId];
+                  final pending =
+                      CloudConfig.enabled && user.cloudUserId == null;
                   return Card(
                     child: ListTile(
                       leading: CircleAvatar(
                         backgroundColor: user.isActive
                             ? Theme.of(context).colorScheme.primaryContainer
                             : Theme.of(context).colorScheme.errorContainer,
-                        child: Icon(user.isActive ? Icons.person_rounded : Icons.person_off_rounded),
+                        child: Icon(
+                          user.isActive
+                              ? Icons.person_rounded
+                              : Icons.person_off_rounded,
+                        ),
                       ),
-                      title: Text(user.displayName, style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text('${user.username} • ${user.role.label}${user.isActive ? '' : ' • معطّل'}'),
-                      trailing: PopupMenuButton<String>(
-                        onSelected: (action) {
-                          switch (action) {
-                            case 'role': _changeRole(user); break;
-                            case 'toggle': _toggleActive(user); break;
-                            case 'password': _resetPassword(user); break;
-                            case 'delete': _deleteOrDisable(user); break;
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(value: 'role', child: Text('تعديل الدور')),
-                          PopupMenuItem(value: 'toggle', child: Text(user.isActive ? 'تعطيل' : 'تفعيل')),
-                          const PopupMenuItem(value: 'password', child: Text('إعادة تعيين كلمة المرور')),
-                          const PopupMenuDivider(),
-                          const PopupMenuItem(value: 'delete', child: Text('حذف', style: TextStyle(color: Colors.red))),
-                        ],
+                      title: Text(
+                        user.displayName,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
+                      subtitle: Text(
+                        '${user.username} • ${institution == null ? user.role.label : institution}'
+                        '${user.isActive ? '' : ' • معطّل'}'
+                        '${pending ? ' • غير مرتبط سحابيًا' : ''}'
+                        '${user.mustChangePassword ? ' • يحتاج تعيين كلمة مرور أو تغييرها' : ''}',
+                      ),
+                      trailing: isSelf || pending
+                          ? null
+                          : PopupMenuButton<String>(
+                              onSelected: (action) {
+                                switch (action) {
+                                  case 'representative':
+                                    _toggleRepresentative(user);
+                                    break;
+                                  case 'role':
+                                    _changeRole(user);
+                                    break;
+                                  case 'toggle':
+                                    _toggleActive(user);
+                                    break;
+                                  case 'password':
+                                    _resetPassword(user);
+                                    break;
+                                }
+                              },
+                              itemBuilder: (context) => [
+                                if (user.role == AppRole.member &&
+                                    user.isActive)
+                                  PopupMenuItem(
+                                    value: 'representative',
+                                    child: Text(
+                                      'تصنيف ممثل المؤسسة أو المقاطعة',
+                                    ),
+                                  ),
+                                const PopupMenuItem(
+                                  value: 'role',
+                                  child: Text('تعديل الدور'),
+                                ),
+                                PopupMenuItem(
+                                  value: 'toggle',
+                                  child: Text(
+                                    user.isActive ? 'تعطيل' : 'تفعيل',
+                                  ),
+                                ),
+                                const PopupMenuItem(
+                                  value: 'password',
+                                  child: Text('إعادة تعيين كلمة المرور'),
+                                ),
+                              ],
+                            ),
                     ),
                   );
                 },

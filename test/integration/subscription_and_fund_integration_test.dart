@@ -142,6 +142,15 @@ void main() {
     expect(summary2025.openingBalance, 200); // نفس رصيد إغلاق 2024 بالضبط
     expect(summary2025.income, 150); // 500*30%
     expect(summary2025.closingBalance, 350);
+    final summary2026 = await fundService.summaryForYear(2026);
+    expect(summary2026.openingBalance, 0);
+    expect(summary2026.closingBalance, 0);
+    expect((await fundService.summaryForYear(2025)).closingBalance, 350);
+    await subRepo.recordPayment(SubscriptionPayment(
+      memberId: memberId, paymentYear: 2026,
+      subscriptionAmount: 1000, createdAt: now,
+    ));
+    expect((await fundService.summaryForYear(2027)).openingBalance, 300);
   });
 
   test('رصيد افتتاحي يدوي (fund_opening_overrides) يجعل السنة تبدأ منه بدل الصفر',

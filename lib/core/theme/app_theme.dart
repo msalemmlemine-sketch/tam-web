@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 class AppTheme {
   static const Color _seed = Color(0xFF0B6B5E);
@@ -6,6 +7,7 @@ class AppTheme {
     final scheme = ColorScheme.fromSeed(seedColor: _seed, brightness: brightness);
     final text = ThemeData(brightness: brightness).textTheme;
     return ThemeData(
+      fontFamily: kIsWeb ? 'TamArabic' : null,
       useMaterial3: true, colorScheme: scheme, scaffoldBackgroundColor: scheme.surface,
       textTheme: text.copyWith(titleLarge: text.titleLarge?.copyWith(fontWeight: FontWeight.w800), titleMedium: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
       appBarTheme: AppBarTheme(centerTitle: false, backgroundColor: scheme.surface, foregroundColor: scheme.onSurface, elevation: 0, scrolledUnderElevation: 1, titleTextStyle: text.titleLarge?.copyWith(color: scheme.onSurface, fontWeight: FontWeight.w800)),

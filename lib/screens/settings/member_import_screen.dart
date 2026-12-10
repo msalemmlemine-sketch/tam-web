@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../services/member_importer.dart';
 import '../../widgets/app_widgets.dart';
@@ -16,11 +17,11 @@ class _MemberImportScreenState extends State<MemberImportScreen> {
   MemberImportResult? _result;
 
   Future<void> _pick() async {
-    final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['csv']);
-    if (picked.isEmpty) return;
+    final picked = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ['csv'], withData: kIsWeb);
+    if (!mounted || picked.isEmpty) return;
+    final file = picked.single;
     setState(() { _busy = true; _result = null; });
-    final bytes = await picked.single.readAsBytes();
-    final result = await _importer.importBytes(bytes);
+    final result = await _importer.importFileBytes(file.xFile.readAsBytes);
     if (mounted) setState(() { _busy = false; _result = result; });
   }
 

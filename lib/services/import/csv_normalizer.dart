@@ -96,7 +96,7 @@ class CsvNormalizer {
     'الاسم': 'name', 'الإسم': 'name', 'اسم': 'name', 'اسم المنتسب': 'name',
     'الاسم الكامل': 'name', 'name': 'name',
     'المقاطعة': 'district', 'المقاطعه': 'district', 'الولاية': 'district', 'الولايه': 'district', 'district': 'district',
-    'المؤسسة': 'institution', 'الموسسة': 'institution', 'الموسسه': 'institution', 'مكان العمل': 'institution',
+    'المؤسسة': 'institution', 'المؤسسه': 'institution', 'الموسسة': 'institution', 'الموسسه': 'institution', 'مكان العمل': 'institution',
     'institution': 'institution',
     'الدليل المالي': 'guide', 'الدليل': 'guide', 'guide': 'guide',
     'رقم البطاقة': 'card_no', 'البطاقة': 'card_no', 'card_no': 'card_no',
@@ -104,7 +104,10 @@ class CsvNormalizer {
     'ملاحظات': 'notes', 'notes': 'notes',
   };
 
-  static String headerKey(String header) => _headerMap[norm(header)] ?? '';
+  static String headerKey(String header) {
+    final key = norm(header);
+    return _headerMap[key] ?? _memberHeaderMap[key] ?? '';
+  }
 
   static String memberHeaderKey(String header) =>
       _memberHeaderMap[norm(header)] ?? '';

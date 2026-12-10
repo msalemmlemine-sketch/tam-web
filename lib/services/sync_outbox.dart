@@ -118,6 +118,14 @@ class SyncOutbox {
     );
   }
 
+  Future<bool> hasPendingPayment(int id) async {
+    final db = await _db;
+    final rows = await db.query('sync_outbox', columns: ['id'],
+        where: 'table_name=? AND local_row_id=? AND synced_at IS NULL',
+        whereArgs: ['subscription_payments', id], limit: 1);
+    return rows.isNotEmpty;
+  }
+
   Future<void> markSynced(int outboxId) async {
     final db = await _db;
     await db.update(

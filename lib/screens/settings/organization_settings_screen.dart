@@ -80,10 +80,13 @@ class _OrganizationSettingsScreenState extends State<OrganizationSettingsScreen>
 
   Future<void> _pick() async {
     final pck = await FilePicker.pickFiles(type: FileType.image);
-    if (pck.isEmpty) return;
+    if (!mounted || pck.isEmpty) return;
     setState(() => _busy = true);
     try {
       final f = pck.single;
+      if (await f.length() > 2 * 1024 * 1024) {
+        throw const FormatException('حجم الشعار يجب ألا يتجاوز 2 ميغابايت.');
+      }
       final bytes = await f.readAsBytes();
       final name = f.name;
       final dot = name.lastIndexOf('.');

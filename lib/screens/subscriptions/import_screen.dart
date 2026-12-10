@@ -1,5 +1,6 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../models/import_models.dart';
 import '../../models/member.dart';
@@ -26,16 +27,18 @@ class _ImportScreenState extends State<ImportScreen> {
     final picked = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['csv'],
+      withData: kIsWeb,
     );
-    if (picked.isEmpty) return;
+    if (!mounted || picked.isEmpty) return;
+    final file = picked.single;
 
     setState(() {
       _busy = true;
       _result = null;
       _manualOverrides.clear();
     });
-    final bytes = await picked.single.readAsBytes();
-    final analysis = await _importer.analyzeBytes(bytes, fileName: picked.single.name);
+    final analysis = await _importer.analyzeBytes(file.name, file.xFile.readAsBytes);
+    if (!mounted) return;
     setState(() {
       _analysis = analysis;
       _busy = false;

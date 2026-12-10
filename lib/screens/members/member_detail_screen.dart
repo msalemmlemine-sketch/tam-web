@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../widgets/payment_receipt_button.dart';
+import 'member_name.dart';
+
 import '../../models/institution.dart';
 import '../../models/member.dart';
 import '../../models/app_role.dart';
@@ -8,8 +11,10 @@ import '../../models/subscription_payment.dart';
 import '../../repositories/institution_repository.dart';
 import '../../repositories/member_repository.dart';
 import '../../repositories/subscription_repository.dart';
-import '../../services/subscription_calculator.dart';
+import '../../services/report_service.dart';
+import '../../services/subscription_ledger.dart';
 import 'member_form_screen.dart';
+import 'membership_date_editor.dart';
 
 class MemberDetailScreen extends StatefulWidget {
   final int memberId;
@@ -23,7 +28,7 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
   final _memberRepo = MemberRepository();
   final _institutionRepo = InstitutionRepository();
   final _subRepo = SubscriptionRepository();
-  static const _calculator = SubscriptionCalculator();
+  final _reportService = ReportService();
 
   late Future<_DetailData> _future;
   bool _changed = false;
@@ -39,34 +44,13 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
     if (member == null) throw StateError('المنتسب غير موجود');
     final institution = await _institutionRepo.getById(member.institutionId);
     final payments = await _subRepo.paymentsForMember(widget.memberId);
-    final totalPaid = await _subRepo.totalSubscriptionPaidByMember(widget.memberId);
-    final firstDateStr = await _subRepo.firstPaymentDate(widget.memberId);
-    final settings = await _subRepo.getSettings();
-    final monthlyAmount = settings['monthly_amount'] ?? 0;
-
-    double totalDue = 0;
-    int months = 0;
-    if (firstDateStr != null) {
-      final firstDate = DateTime.parse(firstDateStr);
-      months = _calculator.monthsElapsed(
-        firstDueDate: DateTime(firstDate.year, firstDate.month, 1),
-        referenceDate: DateTime.now(),
-        statusDate:
-            member.statusDate != null ? DateTime.parse(member.statusDate!) : null,
-        isActive: member.membershipStatus == 'active',
-      );
-      totalDue = _calculator.totalDue(monthsElapsed: months, monthlyAmount: monthlyAmount);
-    }
-    final remaining = _calculator.remainingBalance(totalDue: totalDue, totalPaid: totalPaid);
+    final ledger = await _reportService.ledgerForMember(member);
 
     return _DetailData(
       member: member,
       institution: institution,
       payments: payments,
-      totalPaid: totalPaid,
-      totalDue: totalDue,
-      remaining: remaining,
-      monthsElapsed: months,
+      ledger: ledger,
     );
   }
 
@@ -76,21 +60,22 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
       appBar: AppBar(
         title: const Text('تفاصيل المنتسب'),
         actions: [
-          if (PermissionService.can(Permission.manageMembers)) IconButton(
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: () async {
-              final data = await _future;
-              final saved = await Navigator.of(context).push<bool>(
-                MaterialPageRoute(
-                  builder: (_) => MemberFormScreen(member: data.member),
-                ),
-              );
-              if (saved == true) {
-                _changed = true;
-                setState(() => _future = _load());
-              }
-            },
-          ),
+          if (PermissionService.can(Permission.manageMembers))
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () async {
+                final data = await _future;
+                final saved = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => MemberFormScreen(member: data.member),
+                  ),
+                );
+                if (saved == true) {
+                  _changed = true;
+                  setState(() => _future = _load());
+                }
+              },
+            ),
         ],
       ),
       body: PopScope(
@@ -101,6 +86,16 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
         child: FutureBuilder<_DetailData>(
           future: _future,
           builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return Center(
+                child: TextButton(
+                  onPressed: () => setState(() => _future = _load()),
+                  child: const Text(
+                    'تعذّر تحميل الوضعية المالية. أعد المحاولة',
+                  ),
+                ),
+              );
+            }
             if (!snapshot.hasData) {
               return const Center(child: CircularProgressIndicator());
             }
@@ -109,10 +104,16 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text(m.name, style: Theme.of(context).textTheme.headlineSmall),
+                MemberName(
+                  m.name,
+                  style: Theme.of(context).textTheme.headlineSmall,
+                  maxLines: 2,
+                ),
                 const SizedBox(height: 4),
-                Text(data.institution?.name ?? '—',
-                    style: Theme.of(context).textTheme.bodyMedium),
+                Text(
+                  data.institution?.name ?? '—',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
                 const SizedBox(height: 16),
                 Card(
                   child: Padding(
@@ -124,7 +125,32 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
                         _row('رقم البطاقة', m.cardNo ?? '—'),
                         _row('الهاتف', m.phone ?? '—'),
                         _row('الحالة', _statusLabel(m.membershipStatus)),
-                        if (m.isArchived) _row('الأرشفة', 'مؤرشف', valueColor: Colors.orange.shade800),
+                        _row(
+                          'تاريخ الانتساب الفعلي',
+                          m.joinedOn ?? 'غير محدد (الحساب من يناير 2026)',
+                        ),
+                        if (PermissionService.can(
+                          Permission.editMembershipDate,
+                        ))
+                          TextButton.icon(
+                            icon: const Icon(Icons.edit_calendar_outlined),
+                            label: const Text('تعديل تاريخ الانتساب'),
+                            onPressed: () async {
+                              if (await editMembershipDate(context, m) &&
+                                  mounted) {
+                                setState(() {
+                                  _changed = true;
+                                  _future = _load();
+                                });
+                              }
+                            },
+                          ),
+                        if (m.isArchived)
+                          _row(
+                            'الأرشفة',
+                            'مؤرشف',
+                            valueColor: Colors.orange.shade800,
+                          ),
                       ],
                     ),
                   ),
@@ -136,131 +162,239 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('حالة الاشتراك',
-                            style: Theme.of(context).textTheme.titleMedium),
+                        Text(
+                          'حالة الاشتراك',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                         const SizedBox(height: 8),
-                        _row('الأشهر المستحقة', '${data.monthsElapsed}'),
-                        _row('إجمالي المستحق', '${data.totalDue.toStringAsFixed(0)} أوقية'),
-                        _row('إجمالي المدفوع', '${data.totalPaid.toStringAsFixed(0)} أوقية'),
-                        _row('المتبقي', '${data.remaining.toStringAsFixed(0)} أوقية',
-                            valueColor: data.remaining > 0 ? Colors.red.shade700 : Colors.green.shade700),
+                        _row('الأشهر المستحقة', '${data.ledger.months.length}'),
+                        _row('إجمالي المستحق', '${data.ledger.due} أوقية'),
+                        _row(
+                          'المسدّد من المستحق',
+                          '${data.ledger.settled} أوقية',
+                        ),
+                        _row(
+                          'دفعات الاشتراك المستلمة',
+                          '${data.ledger.received} أوقية',
+                        ),
+                        if (data.ledger.unallocated != 0)
+                          _row(
+                            'مبلغ غير مخصص للأشهر',
+                            '${data.ledger.unallocated} أوقية',
+                          ),
+                        _row(
+                          'المتبقي',
+                          '${data.ledger.remaining} أوقية',
+                          valueColor: data.ledger.remaining > 0
+                              ? Colors.red.shade700
+                              : Colors.green.shade700,
+                        ),
                       ],
                     ),
                   ),
                 ),
                 const SizedBox(height: 12),
-                FutureBuilder<List<Map<String, Object?>>>(
-                  future: _subRepo.monthlyStatus(m.id!, DateTime.now().year),
-                  builder: (context, snap) {
-                    if (!snap.hasData) return const SizedBox.shrink();
-                    final rows = snap.data!;
-                    const names = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
-                    return Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('تفصيل اشتراكات ${DateTime.now().year}', style: Theme.of(context).textTheme.titleMedium),
-                          const SizedBox(height: 8),
-                          ...rows.map((r) {
-                            final month = (r['due_month'] as int) - 1;
-                            final due = (r['amount'] as num).toDouble();
-                            final paid = (r['paid'] as num).toDouble();
-                            final full = paid >= due - 0.001;
-                            final partial = paid > 0 && !full;
-                            return ListTile(
-                              dense: true,
-                              leading: Icon(full ? Icons.check_circle : partial ? Icons.timelapse : Icons.radio_button_unchecked, color: full ? Colors.green : partial ? Colors.orange : Colors.grey),
-                              title: Text(names[month]),
-                              trailing: Text('${paid.toStringAsFixed(0)} / ${due.toStringAsFixed(0)}'),
-                            );
-                          }),
-                        ]),
-                      ),
-                    );
-                  },
-                ),
+                if (data.ledger.months.isNotEmpty)
+                  _monthlyLedger(context, data.ledger),
                 const SizedBox(height: 12),
-                Text('سجل الدفعات', style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  'سجل الدفعات',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 if (data.payments.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Text('لا توجد دفعات مسجَّلة بعد'),
                   )
                 else
-                  ...data.payments.map((p) => Card(
-                        child: ListTile(
-                          title: Text('${p.subscriptionAmount.toStringAsFixed(0)} أوقية'),
-                          subtitle: Text('سنة ${p.paymentYear}'
-                              '${p.paymentMonth != null ? ' — شهر ${p.paymentMonth}' : ''}'
-                              '${p.paymentDate != null ? ' — ${p.paymentDate}' : ''}'),
-                          trailing: p.directToExecutive
-                              ? const Chip(label: Text('مباشر للتنفيذي'))
-                              : null,
+                  ...data.payments.map(
+                    (p) => Card(
+                      child: ListTile(
+                        title: Text(
+                          '${p.subscriptionAmount.toStringAsFixed(0)} أوقية',
                         ),
-                      )),
-
-                if (PermissionService.can(Permission.freezeMembers) || PermissionService.can(Permission.deleteMembers)) ...[
+                        subtitle: Text(
+                          'سنة ${p.paymentYear}'
+                          '${p.paymentMonth != null ? ' — شهر ${p.paymentMonth}' : ''}'
+                          '${p.paymentDate != null ? ' — ${p.paymentDate}' : ''}',
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (p.directToExecutive)
+                              const Chip(label: Text('مباشر للتنفيذي')),
+                            PaymentReceiptButton(paymentId: p.id),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (PermissionService.can(Permission.freezeMembers) ||
+                    PermissionService.can(Permission.deleteMembers)) ...[
                   const SizedBox(height: 12),
-                  Card(child: Column(children: [
-                    if (PermissionService.can(Permission.freezeMembers)) ListTile(
-                      leading: Icon(m.membershipStatus == 'suspended' ? Icons.lock_open : Icons.lock_outline),
-                      title: Text(m.membershipStatus == 'suspended' ? 'إلغاء تجميد الانتساب' : 'تجميد الانتساب'),
-                      subtitle: const Text('يوقف احتساب الاستحقاقات دون إخفاء المنتسب من القوائم'),
-                      onTap: () async {
-                        final next = m.membershipStatus == 'suspended' ? 'active' : 'suspended';
-                        await _memberRepo.update(m.copyWith(membershipStatus: next, statusDate: DateTime.now().toIso8601String().substring(0,10), updatedAt: DateTime.now().toIso8601String()));
-                        setState(() { _changed = true; _future = _load(); });
-                      },
+                  Card(
+                    child: Column(
+                      children: [
+                        if (PermissionService.can(Permission.freezeMembers))
+                          ListTile(
+                            leading: Icon(
+                              m.membershipStatus == 'suspended'
+                                  ? Icons.lock_open
+                                  : Icons.lock_outline,
+                            ),
+                            title: Text(
+                              m.membershipStatus == 'suspended'
+                                  ? 'إلغاء تجميد الانتساب'
+                                  : 'تجميد الانتساب',
+                            ),
+                            subtitle: const Text(
+                              'يوقف احتساب الاستحقاقات دون إخفاء المنتسب من القوائم',
+                            ),
+                            onTap: () async {
+                              final next = m.membershipStatus == 'suspended'
+                                  ? 'active'
+                                  : 'suspended';
+                              await _memberRepo.update(
+                                m.copyWith(
+                                  membershipStatus: next,
+                                  statusDate: DateTime.now()
+                                      .toIso8601String()
+                                      .substring(0, 10),
+                                  updatedAt: DateTime.now().toIso8601String(),
+                                ),
+                              );
+                              setState(() {
+                                _changed = true;
+                                _future = _load();
+                              });
+                            },
+                          ),
+                        if (PermissionService.can(Permission.freezeMembers))
+                          ListTile(
+                            leading: Icon(
+                              m.isArchived
+                                  ? Icons.unarchive_outlined
+                                  : Icons.archive_outlined,
+                            ),
+                            title: Text(
+                              m.isArchived ? 'إلغاء الأرشفة' : 'أرشفة المنتسب',
+                            ),
+                            subtitle: Text(
+                              m.isArchived
+                                  ? 'إعادة إظهاره في قوائم المنتسبين النشطة'
+                                  : 'إخفاؤه من القوائم النشطة مع الاحتفاظ الكامل ببياناته وسجله المالي، ويمكن التراجع لاحقاً',
+                            ),
+                            onTap: () async {
+                              final now = DateTime.now().toIso8601String();
+                              if (m.isArchived) {
+                                await _memberRepo.unarchive(m.id!, now);
+                              } else {
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('أرشفة المنتسب؟'),
+                                    content: const Text(
+                                      'سيختفي من قوائم المنتسبين النشطة، لكن بياناته وسجل دفعاته يبقيان محفوظين بالكامل ويمكن استرجاعه في أي وقت.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, false),
+                                        child: const Text('إلغاء'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, true),
+                                        child: const Text('أرشفة'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true) return;
+                                await _memberRepo.archive(m.id!, now);
+                              }
+                              if (mounted) {
+                                _changed = true;
+                                setState(() => _future = _load());
+                              }
+                            },
+                          ),
+                        if (PermissionService.can(Permission.deleteMembers))
+                          ListTile(
+                            leading: const Icon(Icons.delete_outline),
+                            title: const Text('حذف المنتسب نهائياً'),
+                            subtitle: const Text(
+                              'يُسمح فقط إذا لم توجد له أي دفعة مالية مسجَّلة',
+                            ),
+                            onTap: () async {
+                              final ok = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('حذف المنتسب نهائياً؟'),
+                                  content: const Text(
+                                    'سيُحذف السجل نهائياً ولا يمكن التراجع عن هذا الإجراء. سيُرفض الحذف تلقائياً إذا كانت له دفعات مالية مسجَّلة، حمايةً للسجل المالي — استخدم الأرشفة بدلاً من ذلك في تلك الحالة.',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(ctx, false),
+                                      child: const Text('إلغاء'),
+                                    ),
+                                    FilledButton(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: Theme.of(ctx)
+                                            .colorScheme
+                                            .error,
+                                      ),
+                                      onPressed: () => Navigator.pop(ctx, true),
+                                      child: const Text('حذف نهائي'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (ok != true) return;
+                              try {
+                                await _memberRepo.hardDelete(m.id!);
+                                if (mounted) Navigator.pop(context, true);
+                              } catch (_) {
+                                if (!mounted) return;
+                                final archiveInstead = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('تعذّر الحذف النهائي'),
+                                    content: const Text(
+                                      'توجد دفعات مالية مرتبطة بهذا المنتسب، لذلك لا يمكن حذفه نهائياً حمايةً للسجل المالي. هل تريد أرشفته بدلاً من ذلك؟ سيختفي من القوائم النشطة مع الاحتفاظ ببياناته وسجله المالي.',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, false),
+                                        child: const Text('إلغاء'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(ctx, true),
+                                        child: const Text('أرشفة بدلاً منه'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (archiveInstead == true) {
+                                  await _memberRepo.archive(
+                                    m.id!,
+                                    DateTime.now().toIso8601String(),
+                                  );
+                                  if (mounted) {
+                                    _changed = true;
+                                    setState(() => _future = _load());
+                                  }
+                                }
+                              }
+                            },
+                          ),
+                      ],
                     ),
-                    if (PermissionService.can(Permission.freezeMembers)) ListTile(
-                      leading: Icon(m.isArchived ? Icons.unarchive_outlined : Icons.archive_outlined),
-                      title: Text(m.isArchived ? 'إلغاء الأرشفة' : 'أرشفة المنتسب'),
-                      subtitle: Text(m.isArchived ? 'إعادة إظهاره في قوائم المنتسبين النشطة' : 'إخفاؤه من القوائم النشطة مع الاحتفاظ الكامل ببياناته وسجله المالي، ويمكن التراجع لاحقاً'),
-                      onTap: () async {
-                        final now = DateTime.now().toIso8601String();
-                        if (m.isArchived) {
-                          await _memberRepo.unarchive(m.id!, now);
-                        } else {
-                          final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-                            title: const Text('أرشفة المنتسب؟'),
-                            content: const Text('سيختفي من قوائم المنتسبين النشطة، لكن بياناته وسجل دفعاته يبقيان محفوظين بالكامل ويمكن استرجاعه في أي وقت.'),
-                            actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('أرشفة'))],
-                          ));
-                          if (ok != true) return;
-                          await _memberRepo.archive(m.id!, now);
-                        }
-                        if (mounted) { _changed = true; setState(() => _future = _load()); }
-                      },
-                    ),
-                    if (PermissionService.can(Permission.deleteMembers)) ListTile(
-                      leading: const Icon(Icons.delete_outline),
-                      title: const Text('حذف المنتسب نهائياً'),
-                      subtitle: const Text('يُسمح فقط إذا لم توجد له أي دفعة مالية مسجَّلة'),
-                      onTap: () async {
-                        final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-                          title: const Text('حذف المنتسب نهائياً؟'),
-                          content: const Text('سيُحذف السجل نهائياً ولا يمكن التراجع عن هذا الإجراء. سيُرفض الحذف تلقائياً إذا كانت له دفعات مالية مسجَّلة، حمايةً للسجل المالي — استخدم الأرشفة بدلاً من ذلك في تلك الحالة.'),
-                          actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error), onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف نهائي'))],
-                        ));
-                        if (ok != true) return;
-                        try {
-                          await _memberRepo.hardDelete(m.id!);
-                          if (mounted) Navigator.pop(context, true);
-                        } catch (_) {
-                          if (!mounted) return;
-                          final archiveInstead = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-                            title: const Text('تعذّر الحذف النهائي'),
-                            content: const Text('توجد دفعات مالية مرتبطة بهذا المنتسب، لذلك لا يمكن حذفه نهائياً حمايةً للسجل المالي. هل تريد أرشفته بدلاً من ذلك؟ سيختفي من القوائم النشطة مع الاحتفاظ ببياناته وسجله المالي.'),
-                            actions: [TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')), FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('أرشفة بدلاً منه'))],
-                          ));
-                          if (archiveInstead == true) {
-                            await _memberRepo.archive(m.id!, DateTime.now().toIso8601String());
-                            if (mounted) { _changed = true; setState(() => _future = _load()); }
-                          }
-                        }
-                      },
-                    ),
-                  ])),
+                  ),
                 ],
               ],
             );
@@ -270,42 +404,76 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
     );
   }
 
-  Widget _row(String label, String value, {Color? valueColor}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  Widget _monthlyLedger(BuildContext context, SubscriptionLedger ledger) {
+    const names = [
+      'يناير',
+      'فبراير',
+      'مارس',
+      'أبريل',
+      'مايو',
+      'يونيو',
+      'يوليو',
+      'أغسطس',
+      'سبتمبر',
+      'أكتوبر',
+      'نوفمبر',
+      'ديسمبر',
+    ];
+    final year = DateTime.now().year;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: const TextStyle(color: Colors.grey)),
-            Text(value,
-                style: TextStyle(fontWeight: FontWeight.w600, color: valueColor)),
+            Text(
+              'تفصيل اشتراكات $year',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            for (final month in ledger.months.where((m) => m.year == year))
+              ListTile(
+                dense: true,
+                title: Text(names[month.month - 1]),
+                trailing: Text('${month.allocated} / ${month.amount}'),
+              ),
           ],
         ),
-      );
+      ),
+    );
+  }
+
+  Widget _row(String label, String value, {Color? valueColor}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: const TextStyle(color: Colors.grey)),
+        Text(
+          value,
+          style: TextStyle(fontWeight: FontWeight.w600, color: valueColor),
+        ),
+      ],
+    ),
+  );
 
   String _statusLabel(String status) => switch (status) {
-        'active' => 'نشط',
-        'inactive' => 'غير نشط',
-        'suspended' => 'موقوف',
-        _ => status,
-      };
+    'active' => 'نشط',
+    'inactive' => 'غير نشط',
+    'suspended' => 'موقوف',
+    _ => status,
+  };
 }
 
 class _DetailData {
   final Member member;
   final Institution? institution;
   final List<SubscriptionPayment> payments;
-  final double totalPaid;
-  final double totalDue;
-  final double remaining;
-  final int monthsElapsed;
+  final SubscriptionLedger ledger;
 
   _DetailData({
     required this.member,
     required this.institution,
     required this.payments,
-    required this.totalPaid,
-    required this.totalDue,
-    required this.remaining,
-    required this.monthsElapsed,
+    required this.ledger,
   });
 }

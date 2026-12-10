@@ -30,7 +30,7 @@ class InstitutionRepository {
   Future<int> create(Institution institution) async {
     PermissionService.require(Permission.manageInstitutions);
     final db = await _db;
-    final id = await db.insert('institutions', institution.toMap());
+    final id = await db.insert('institutions', {...institution.toMap(), 'updated_at': institution.createdAt});
     await const SyncOutbox().enqueueUpsert(
       db: db,
       table: 'institutions',

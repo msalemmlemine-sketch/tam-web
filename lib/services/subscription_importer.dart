@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:csv/csv.dart';
@@ -29,18 +28,12 @@ class SubscriptionImporter {
   final SubscriptionRepository _subRepo;
 
   /// ==================== المرحلة 1: تحليل ومعاينة ====================
-  Future<ImportAnalysisResult> analyze(String filePath) async {
-    try {
-      final raw = await File(filePath).readAsBytes();
-      return analyzeBytes(raw, fileName: filePath.split('/').last);
-    } catch (e) {
-      return ImportAnalysisResult(fileName: '', items: const [], error: e.toString());
-    }
-  }
+  Future<ImportAnalysisResult> analyze(String filePath) =>
+      analyzeBytes(filePath.split(RegExp(r'[/\\]')).last, () => File(filePath).readAsBytes());
 
-  /// نفس التحليل لكن من بايتات في الذاكرة (يلزم على الويب حيث لا مسار ملف).
-  Future<ImportAnalysisResult> analyzeBytes(Uint8List raw, {String fileName = ''}) async {
+  Future<ImportAnalysisResult> analyzeBytes(String fileName, Future<List<int>> Function() read) async {
     try {
+      final raw = await read();
       String content;
       // إزالة BOM إن وُجد (UTF-8) — أبسط من محاولة اكتشاف كل
       // الترميزات كما في PHP، وكافٍ لملفات Excel/Sheets الشائعة.
@@ -214,6 +207,7 @@ class SubscriptionImporter {
 
     try {
       await db.transaction((txn) async {
+        final affected = <(int,int)>{};
         for (var idx = 0; idx < items.length; idx++) {
           final item = items[idx];
           final override = manualOverrides[idx];
@@ -269,7 +263,14 @@ class SubscriptionImporter {
           }
 
           final memberId = member?.id;
-          if (memberId == null) historical++;
+          if (memberId == null) {
+            if (item.matchType == ImportMatchType.historical) {
+              historical++;
+            } else {
+              review++;
+            }
+            continue;
+          }
 
           final officialName = member?.name ?? item.row.name;
           final guide = (member?.guide ?? item.row.guide).trim();
@@ -288,7 +289,7 @@ class SubscriptionImporter {
 
           // تحديد الأشهر التي تغطيها هذه الدفعة.
           var months = <({int year, int month})>[];
-          if (memberId != null && sub > 0) {
+          if (sub > 0) {
             if (item.explicitMonths.isNotEmpty) {
               months = item.explicitMonths.map((m) => (year: year, month: m)).toList();
             } else {
@@ -316,7 +317,6 @@ class SubscriptionImporter {
               ].join('|')))
               .toString();
 
-          // memberId=null مسموح به للسجلات التاريخية غير المرتبطة.
           final payment = SubscriptionPayment(
             memberId: memberId,
             memberName: officialName,
@@ -341,11 +341,12 @@ class SubscriptionImporter {
           final insertedId = await _insertPaymentIgnoreDuplicates(txn, payment);
           if (insertedId) {
             added++;
+            affected.add((memberId,year));
             total += amount;
             if (item.directExecCalc) directTotal += amount;
           }
 
-          if (memberId != null && sub > 0 && months.isNotEmpty) {
+          if (insertedId && sub > 0 && months.isNotEmpty) {
             for (final mm in months) {
               await txn.insert(
                 'subscription_dues',
@@ -362,6 +363,9 @@ class SubscriptionImporter {
           }
         }
 
+        for(final (memberId, year) in affected) {
+          await _subRepo.rebuildAllocations(txn, memberId, year);
+        }
         final matched = items
             .where((x) => [
                   ImportMatchType.exact,

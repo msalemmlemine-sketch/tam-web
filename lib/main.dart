@@ -18,7 +18,7 @@ Future<void> main() async {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Text(
-            details.exceptionAsString(),
+            'تعذّر عرض هذه الصفحة. أعد فتح التطبيق.',
             style: const TextStyle(color: Colors.red, fontSize: 12),
             textDirection: TextDirection.ltr,
           ),
