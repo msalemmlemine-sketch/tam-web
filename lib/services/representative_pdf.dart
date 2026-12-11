@@ -45,16 +45,18 @@ class RepresentativePdf {
 
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(30),
+      margin: const pw.EdgeInsets.symmetric(horizontal: 30, vertical: 18),
       maxPages: 500,
       textDirection: pw.TextDirection.rtl,
       theme: pw.ThemeData.withFont(base: regular, bold: bold),
-      header: (_) => header.build(
-        title: member == null ? 'كشف اشتراكات جماعي' : 'كشف اشتراك فردي',
-        subtitle: '$scope: ${snapshot.name} • الوضعية حتى: $date',
-        bold: bold,
-        regular: regular,
-      ),
+      header: (context) => context.pageNumber == 1
+          ? header.build(
+              title: member == null ? 'كشف اشتراكات جماعي' : 'كشف اشتراك فردي',
+              subtitle: '$scope: ${snapshot.name} • الوضعية حتى: $date',
+              bold: bold,
+              regular: regular,
+            )
+          : pw.SizedBox(),
       footer: (context) => pw.Text(
         'صفحة ${context.pageNumber} • كشف متابعة وليس وصل دفع',
         style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
@@ -64,7 +66,7 @@ class RepresentativePdf {
           'المبالغ بالأوقية. يعكس الكشف حساب الاشتراك الظاهر للممثل حسب التعرفة الشهرية المتاحة. دفعات ما قبل 2026 غير محتسبة.',
           style: const pw.TextStyle(fontSize: 10),
         ),
-        pw.SizedBox(height: 12),
+        pw.SizedBox(height: 7),
         _table(
           ['المتبقي', 'المدفوع', 'المستحق', 'المؤسسة', 'المنتسب'],
           [
@@ -73,10 +75,10 @@ class RepresentativePdf {
             [sumRemaining, sumPaid, sumDue, '', 'الإجمالي'],
           ],
         ),
-        pw.SizedBox(height: 14),
+        pw.SizedBox(height: 9),
         pw.Text('تفاصيل الدفعات المحتسبة',
             style: pw.TextStyle(font: bold, fontSize: 13)),
-        pw.SizedBox(height: 6),
+        pw.SizedBox(height: 4),
         if (payments.isEmpty)
           pw.Text('لا توجد دفعات محتسبة.')
         else
@@ -128,7 +130,7 @@ class RepresentativePdf {
           3: pw.FlexColumnWidth(1.45),
           4: pw.FlexColumnWidth(1.75),
         },
-        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+        cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 3),
         border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
       );
 }

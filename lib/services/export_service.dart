@@ -729,7 +729,7 @@ class ExportService {
     final financeSecretary = await _getSetting('finance_secretary_name');
     final regionalCoordinator = await _getSetting('regional_captain_name');
     pw.Widget line(String label, String value, {bool ltr = false}) => pw.Container(
-          padding: const pw.EdgeInsets.symmetric(vertical: 5, horizontal: 8),
+          padding: const pw.EdgeInsets.symmetric(vertical: 4, horizontal: 8),
           decoration: const pw.BoxDecoration(
             border: pw.Border(bottom: pw.BorderSide(color: borderColor, width: .45)),
           ),
@@ -745,7 +745,7 @@ class ExportService {
     final methodRef = payment.paymentReference?.trim() ?? '';
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.symmetric(horizontal: 36, vertical: 30),
+      margin: const pw.EdgeInsets.symmetric(horizontal: 36, vertical: 18),
       textDirection: pw.TextDirection.rtl,
       theme: pw.ThemeData.withFont(base: regular, bold: bold),
       build: (_) => [
@@ -766,7 +766,7 @@ class ExportService {
         line('قيمة الاشتراك', PaymentReceipt.amount(payment.subscriptionAmount)),
         if (payment.cardFee != 0) line('رسم البطاقة', PaymentReceipt.amount(payment.cardFee)),
         line('إجمالي هذه الدفعة', PaymentReceipt.amount(payment.totalAmount)),
-        pw.SizedBox(height: 12),
+        pw.SizedBox(height: 8),
         pw.Container(
           width: double.infinity,
           padding: const pw.EdgeInsets.all(10),
@@ -779,7 +779,7 @@ class ExportService {
           ]),
         ),
         if (!receipt.provisional) ...[
-          pw.SizedBox(height: 18),
+          pw.SizedBox(height: 12),
           ReceiptPaymentDetails.officeholders(bold, regular,
             organizationSecretary: organizationSecretary,
             financeSecretary: financeSecretary,
@@ -864,14 +864,16 @@ class ExportService {
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: includeCollectionHeader
-            ? const pw.EdgeInsets.symmetric(horizontal: 36, vertical: 30)
+            ? const pw.EdgeInsets.symmetric(horizontal: 36, vertical: 18)
             : const pw.EdgeInsets.all(25),
         textDirection: pw.TextDirection.rtl,
         theme: regular != null
             ? pw.ThemeData.withFont(base: regular, bold: bold ?? regular)
             : null,
         maxPages: 100,
-        header: (context) => unifiedHeader?.documentHeader(
+        header: (context) => includeCollectionHeader && context.pageNumber > 1
+            ? pw.SizedBox()
+            : (unifiedHeader?.documentHeader(
           organization: orgName,
           title: title,
           subtitle: 'تاريخ إعداد الكشف: $generatedAt',
@@ -883,7 +885,7 @@ class ExportService {
           generatedAt: generatedAt,
           regular: regular,
           bold: bold,
-        ),
+        )),
         footer: (context) => _buildFooter(context: context, organization: organization, regular: regular),
         build: (context) {
           final widgets = <pw.Widget>[];
@@ -914,8 +916,9 @@ class ExportService {
               ),
               headerDecoration: const pw.BoxDecoration(color: tableHeaderColor),
               headerAlignment: pw.Alignment.center,
-              headerHeight: 22,
-              cellHeight: 20,
+              headerHeight: includeCollectionHeader ? 18 : 22,
+              cellHeight: includeCollectionHeader ? 16 : 20,
+              cellPadding: pw.EdgeInsets.symmetric(horizontal: 4, vertical: includeCollectionHeader ? 2 : 5),
               cellStyle: pw.TextStyle(font: regular, fontSize: 8, color: PdfColors.black),
               cellAlignment: pw.Alignment.center,
               rowDecoration: const pw.BoxDecoration(color: PdfColors.white),

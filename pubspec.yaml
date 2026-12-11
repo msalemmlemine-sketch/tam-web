@@ -4,7 +4,7 @@ description: >
   Offline-first مع قاعدة بيانات SQLite محلية، ومزامنة ثنائية الاتجاه مع
   Supabase (Auth/Database/Realtime) كمصدر الحقيقة المركزي الوحيد.
 publish_to: 'none'
-version: 1.5.3+18
+version: 1.5.4+19
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

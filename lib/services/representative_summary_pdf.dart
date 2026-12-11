@@ -45,16 +45,18 @@ class RepresentativeSummaryPdf {
         ];
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4.landscape,
-      margin: const pw.EdgeInsets.symmetric(horizontal: 32, vertical: 22),
+      margin: const pw.EdgeInsets.symmetric(horizontal: 32, vertical: 16),
       maxPages: 250,
       textDirection: pw.TextDirection.rtl,
       theme: pw.ThemeData.withFont(base: regular, bold: bold),
-      header: (_) => header.build(
-        title: 'الكشف الإجمالي لاشتراكات المؤسسات',
-        subtitle: '$scopeLabel • الوضعية حتى: $isoDate',
-        bold: bold,
-        regular: regular,
-      ),
+      header: (context) => context.pageNumber == 1
+          ? header.build(
+              title: 'الكشف الإجمالي لاشتراكات المؤسسات',
+              subtitle: '$scopeLabel • الوضعية حتى: $isoDate',
+              bold: bold,
+              regular: regular,
+            )
+          : pw.SizedBox(),
       footer: (c) => pw.Text(
           'صفحة ${c.pageNumber} • المبالغ بالأوقية • عرض إجمالي دون أسماء المنتسبين',
           style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
@@ -74,6 +76,8 @@ class RepresentativeSummaryPdf {
             'عدد المنتسبين',
             'المؤسسة'
           ],
+          cellPadding:
+              const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
           headerDirection: pw.TextDirection.rtl,
           headerStyle: pw.TextStyle(font: bold, fontSize: 9),
           headerDecoration: const pw.BoxDecoration(color: PdfColors.teal50),
