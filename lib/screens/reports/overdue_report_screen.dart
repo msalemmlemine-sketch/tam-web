@@ -38,20 +38,29 @@ class _OverdueReportScreenState extends State<OverdueReportScreen> {
   }
 
   Future<void> _exportPdf(List<MemberDebtRow> rows) async {
-    await _exportService.exportPdfTable(
-      fileName: 'تقرير_المتأخرات.pdf',
-      title: 'تقرير المتأخرات',
-      headers: ['الاسم', 'المؤسسة', 'المستحق', 'المدفوع', 'المتبقي'],
-      rows: rows
-          .map((r) => [
-                r.member.name,
-                r.institutionName,
-                r.totalDue.toStringAsFixed(0),
-                r.totalPaid.toStringAsFixed(0),
-                r.remaining.toStringAsFixed(0),
-              ])
-          .toList(),
-    );
+    try {
+      await _exportService.exportPdfTable(
+        includeCollectionHeader: true,
+        fileName: 'تقرير_المتأخرات.pdf',
+        title: 'تقرير المتأخرات',
+        headers: ['الاسم', 'المؤسسة', 'المستحق', 'المدفوع', 'المتبقي'],
+        rows: rows
+            .map((r) => [
+                  r.member.name,
+                  r.institutionName,
+                  r.totalDue.toStringAsFixed(0),
+                  r.totalPaid.toStringAsFixed(0),
+                  r.remaining.toStringAsFixed(0),
+                ])
+            .toList(),
+      );
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text(
+              'تعذّر تصدير كشف المتأخرات. تحقّق من الاتصال ثم أعد المحاولة.'),
+        ));
+    }
   }
 
   @override
@@ -68,7 +77,8 @@ class _OverdueReportScreenState extends State<OverdueReportScreen> {
           if (rows.isEmpty) {
             return const Center(child: Text('لا توجد متأخرات حاليًا 🎉'));
           }
-          final totalRemaining = rows.fold<double>(0, (s, r) => s + r.remaining);
+          final totalRemaining =
+              rows.fold<double>(0, (s, r) => s + r.remaining);
           return Column(
             children: [
               Padding(
@@ -76,7 +86,8 @@ class _OverdueReportScreenState extends State<OverdueReportScreen> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('${rows.length} منتسب — الإجمالي ${totalRemaining.toStringAsFixed(0)} أوقية'),
+                    Text(
+                        '${rows.length} منتسب — الإجمالي ${totalRemaining.toStringAsFixed(0)} أوقية'),
                     Row(
                       children: [
                         IconButton(
@@ -104,7 +115,9 @@ class _OverdueReportScreenState extends State<OverdueReportScreen> {
                       subtitle: Text(r.institutionName),
                       trailing: Text(
                         '${r.remaining.toStringAsFixed(0)} أوقية',
-                        style: TextStyle(color: Colors.red.shade700, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                            color: Colors.red.shade700,
+                            fontWeight: FontWeight.bold),
                       ),
                     );
                   },

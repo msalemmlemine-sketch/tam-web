@@ -1,3 +1,4 @@
+import 'supabase_service.dart';
 import 'receipt_payment_details.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -748,19 +749,12 @@ class ExportService {
       textDirection: pw.TextDirection.rtl,
       theme: pw.ThemeData.withFont(base: regular, bold: bold),
       build: (_) => [
-        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-          if (logo != null) pw.Image(logo, width: 60, height: 60),
-          pw.Expanded(child: pw.Text(orgName,
-            textAlign: pw.TextAlign.center,
-            style: pw.TextStyle(font: bold, fontSize: 16, color: primaryColor))),
-        ]),
-        pw.SizedBox(height: 9),
-        pw.Center(child: pw.Text(receipt.provisional ? 'معاينة غير معتمدة' : 'وصل دفع', style: pw.TextStyle(font: bold, fontSize: 25, color: primaryColor))),
-        if (!CloudConfig.enabled) pw.Center(child: pw.Text('نسخة محلية · لا تتصل بقاعدة الإنتاج',
-          style: pw.TextStyle(font: regular, fontSize: 9))),
-        pw.SizedBox(height: 8),
-        paymentDetails.build(bold, regular),
-        pw.SizedBox(height: 12),
+        paymentDetails.documentHeader(
+          organization: orgName,
+          title: receipt.provisional ? 'معاينة غير معتمدة' : 'وصل دفع',
+          subtitle: !CloudConfig.enabled ? 'نسخة محلية · لا تتصل بقاعدة الإنتاج' : null,
+          logo: logo, bold: bold, regular: regular,
+        ),
         line('رقم الوصل', receipt.receiptNumber, ltr: true),
         if (!receipt.provisional)
           line('تاريخ إصدار الوصل', receipt.dateLabel, ltr: true),
@@ -804,10 +798,12 @@ class ExportService {
     required List<List<String>> rows,
     List<String>? totalsRow,
     int rightmostColumn = 0,
+    bool includeCollectionHeader = false,
   }) async {
     final bytes = await buildPdfTable(
       title: title, headers: headers, rows: rows, totalsRow: totalsRow,
       rightmostColumn: rightmostColumn,
+      includeCollectionHeader: includeCollectionHeader,
     );
     await deliverFile(fileName, bytes, text: title);
   }
@@ -818,6 +814,8 @@ class ExportService {
     required List<List<String>> rows,
     List<String>? totalsRow,
     int rightmostColumn = 0,
+    bool includeCollectionHeader = false,
+    Future<String?> Function()? loadCollectionPhone,
   }) async {
     if (rightmostColumn < 0 || rightmostColumn >= headers.length) {
       throw ArgumentError.value(rightmostColumn, 'rightmostColumn');
@@ -839,15 +837,46 @@ class ExportService {
     final logo = await _loadLogo();
     final generatedAt = _formatDateTime(DateTime.now());
 
+    ReceiptPaymentDetails? unifiedHeader;
+    final orgName = await _getSetting('org_name') ?? 'تحالف أساتذة موريتانيا';
+    if (includeCollectionHeader) {
+      if (regular == null) throw StateError('لم يُحمّل الخط العربي.');
+      String? collectionPhone;
+      if (loadCollectionPhone != null) {
+        collectionPhone = await loadCollectionPhone();
+        if (ReceiptPaymentDetails.approvedNumber(collectionPhone ?? '') == null) {
+          throw StateError('رقم التحويل غير متاح.');
+        }
+      } else if (CloudConfig.enabled) {
+        final account = SupabaseService.user?.id;
+        final response = await SupabaseService.client.rpc('tam_report_collection_phone')
+            .timeout(const Duration(seconds: 5));
+        if (account == null || SupabaseService.user?.id != account ||
+            response is! String || ReceiptPaymentDetails.approvedNumber(response) == null) {
+          throw StateError('تعذّر التحقق من رقم التحويل.');
+        }
+        collectionPhone = response;
+      }
+      unifiedHeader = await ReceiptPaymentDetails.load(collectionPhone: collectionPhone);
+    }
+
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(25),
+        margin: includeCollectionHeader
+            ? const pw.EdgeInsets.symmetric(horizontal: 36, vertical: 30)
+            : const pw.EdgeInsets.all(25),
         textDirection: pw.TextDirection.rtl,
         theme: regular != null
             ? pw.ThemeData.withFont(base: regular, bold: bold ?? regular)
             : null,
-        header: (context) => _buildOfficialHeader(
+        maxPages: 100,
+        header: (context) => unifiedHeader?.documentHeader(
+          organization: orgName,
+          title: title,
+          subtitle: 'تاريخ إعداد الكشف: $generatedAt',
+          logo: logo, bold: (bold ?? regular)!, regular: regular!,
+        ) ?? _buildOfficialHeader(
           organization: organization,
           logo: logo,
           title: title,

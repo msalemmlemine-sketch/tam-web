@@ -114,6 +114,7 @@ class _PaymentsReportScreenState extends State<PaymentsReportScreen> {
     try {
       if (pdf) {
         await _exportService.exportPdfTable(
+          includeCollectionHeader: true,
           fileName: '$name.pdf',
           title: 'كشف الدفعات: $_rangeLabel',
           headers: _headers,

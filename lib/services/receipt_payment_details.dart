@@ -50,6 +50,39 @@ class ReceiptPaymentDetails {
   static const _paper = PdfColor.fromInt(0xfff0f7f5);
   static const _line = PdfColor.fromInt(0xffc7dad5);
 
+  pw.Widget documentHeader({
+    required String organization,
+    required String title,
+    String? subtitle,
+    pw.ImageProvider? logo,
+    required pw.Font bold,
+    required pw.Font regular,
+  }) =>
+      pw.Column(children: [
+        pw.Row(children: [
+          if (logo != null)
+            pw.Image(logo, width: 60, height: 60, fit: pw.BoxFit.contain),
+          pw.Expanded(
+              child: pw.Text(organization,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(font: bold, fontSize: 16, color: _ink))),
+          if (logo != null) pw.SizedBox(width: 60),
+        ]),
+        pw.SizedBox(height: 8),
+        pw.Text(title,
+            textAlign: pw.TextAlign.center,
+            style: pw.TextStyle(font: bold, fontSize: 21, color: _ink)),
+        if (subtitle != null) ...[
+          pw.SizedBox(height: 4),
+          pw.Text(subtitle,
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(font: regular, fontSize: 9)),
+        ],
+        pw.SizedBox(height: 9),
+        build(bold, regular),
+        pw.SizedBox(height: 12),
+      ]);
+
   pw.Widget build(pw.Font bold, pw.Font regular) => pw.Container(
         decoration: pw.BoxDecoration(
           color: _paper,
