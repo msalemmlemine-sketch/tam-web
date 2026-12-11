@@ -4,7 +4,6 @@ import 'package:printing/printing.dart';
 
 import '../models/payment_method.dart';
 import '../services/export_service.dart';
-import '../services/cloud_config.dart';
 import '../services/file_delivery.dart';
 import '../services/payment_receipt_service.dart';
 
@@ -53,14 +52,14 @@ class _PaymentReceiptScreenState extends State<_PaymentReceiptScreen> {
     setState(() => _busy = true);
     try {
       // Recheck the receipt immediately before any export.
-      final current = await _receipts.load(widget.paymentId);
+      final current = await _receipts.load(widget.paymentId, issue: true);
       final pdf = await _pdf.paymentReceiptPdf(current);
       if (!mounted) return;
       setState(() => _receipt = Future.value(current));
       if (print) {
         await Printing.layoutPdf(
             name: current.fileName,
-            format: PdfPageFormat.a5,
+            format: PdfPageFormat.a4,
             onLayout: (_) async => pdf);
       } else {
         await deliverFile(current.fileName, pdf);
@@ -110,20 +109,22 @@ class _PaymentReceiptScreenState extends State<_PaymentReceiptScreen> {
                         Text(receipt.memberName,
                             style: theme.textTheme.titleLarge),
                         const SizedBox(height: 6),
+                        Text('رقم الوصل: ${receipt.receiptNumber}'),
+                        if (!receipt.provisional)
+                          Text('تاريخ إصدار الوصل: ${receipt.dateLabel}'),
                         Text(
                             'تاريخ الدفعة: ${payment.paymentDate ?? 'غير مسجل'}'),
                         Text(
                             'طريقة الدفع: ${PaymentMethod.labelOf(payment.paymentMethod)}'),
-                        if (CloudConfig.enabled && receipt.pendingSync)
-                          const Text('وصل أولي: الدفعة بانتظار المزامنة'),
+                        if (receipt.provisional)
+                          const Text('معاينة مؤقتة حتى اعتماد الوصل.'),
                         Text(
                             'إجمالي الدفعة: ${PaymentReceipt.amount(payment.totalAmount)}'),
                         const Divider(height: 24),
                         Text(receipt.debtMessage,
                             style: theme.textTheme.titleMedium),
                         const SizedBox(height: 6),
-                        Text(
-                            'الرصيد بحسب سجل الاشتراكات المتاح حتى ${receipt.dateLabel}.'),
+                        Text('تاريخ الرصيد: ${receipt.dateLabel}.'),
                       ],
                     ),
                   ),

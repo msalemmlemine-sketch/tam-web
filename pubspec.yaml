@@ -4,7 +4,7 @@ description: >
   Offline-first مع قاعدة بيانات SQLite محلية، ومزامنة ثنائية الاتجاه مع
   Supabase (Auth/Database/Realtime) كمصدر الحقيقة المركزي الوحيد.
 publish_to: 'none'
-version: 1.4.0+5
+version: 1.5.1+16
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -64,6 +64,7 @@ flutter:
   # lib/services/export_service.dart)، فلا حاجة لتعريفه كـ "fonts:"
   # هنا. فعّلنا فقط تضمين المجلد كأصول عادية:
   assets:
+    - assets/payment/
     - assets/fonts/
     - assets/icon.png
     - assets/icon_foreground.png

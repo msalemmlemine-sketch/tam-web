@@ -1,3 +1,4 @@
+import 'receipt_schema.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
@@ -24,7 +25,7 @@ class AppDatabase {
   AppDatabase._internal();
   static final AppDatabase instance = AppDatabase._internal();
 
-  static const int schemaVersion = 15;
+  static const int schemaVersion = 16;
   static const String dbFileName = 'tam.db';
 
   Database? _db;
@@ -356,6 +357,7 @@ class AppDatabase {
 
     await batch.commit(noResult: true);
 
+    await createReceiptSchema(db);
     await _seedDefaults(db);
   }
 
@@ -594,6 +596,7 @@ class AppDatabase {
       await db.execute('ALTER TABLE members ADD COLUMN joined_on TEXT');
       await db.execute('ALTER TABLE subscription_payments ADD COLUMN voided_at TEXT');
     }
+    if (oldVersion < 16) await createReceiptSchema(db);
   }
 
   static String _newSyncUuid() {
