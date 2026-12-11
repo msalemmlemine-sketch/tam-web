@@ -30,14 +30,24 @@ class InstitutionRepository {
   Future<int> create(Institution institution) async {
     PermissionService.require(Permission.manageInstitutions);
     final db = await _db;
-    final id = await db.insert('institutions', institution.toMap());
-    await const SyncOutbox().enqueueUpsert(
-      db: db,
-      table: 'institutions',
-      localRowId: id,
-      row: (await db.query('institutions', where: 'id = ?', whereArgs: [id])).first,
-    );
-    return id;
+    return db.transaction((txn) async {
+      final id = await txn.insert('institutions', {
+        ...institution.toMap(),
+        'updated_at': institution.createdAt,
+      });
+      final row = (await txn.query(
+        'institutions',
+        where: 'id = ?',
+        whereArgs: [id],
+      )).single;
+      await const SyncOutbox().enqueueUpsert(
+        db: txn,
+        table: 'institutions',
+        localRowId: id,
+        row: row,
+      );
+      return id;
+    });
   }
 
   Future<int> update(Institution institution) async {

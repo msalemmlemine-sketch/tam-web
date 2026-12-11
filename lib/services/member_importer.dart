@@ -75,5 +75,24 @@ class MemberImporter {
   }
   String _utf16(List<int>b,bool le){final u=<int>[];for(var i=0;i+1<b.length;i+=2)u.add(le?b[i]|b[i+1]<<8:b[i]<<8|b[i+1]);return String.fromCharCodes(u);}
   Future<int> _district(Transaction tx,String name)async{final n=CsvNormalizer.norm(name);final rows=await tx.query('districts');for(final r in rows)if(CsvNormalizer.norm(r['name'] as String)==n)return r['id'] as int;return tx.insert('districts',{'name':name,'sort_order':0,'created_at':DateTime.now().toIso8601String()});}
-  Future<int> _institution(Transaction tx,int did,String name)async{final n=CsvNormalizer.norm(name);final rows=await tx.query('institutions',where:'district_id = ?',whereArgs:[did]);for(final r in rows)if(CsvNormalizer.norm(r['name'] as String)==n)return r['id'] as int;return tx.insert('institutions',{'district_id':did,'name':name,'created_at':DateTime.now().toIso8601String()});}
+  Future<int> _institution(Transaction tx, int did, String name) async {
+    final normalized = CsvNormalizer.norm(name);
+    final rows = await tx.query(
+      'institutions',
+      where: 'district_id = ?',
+      whereArgs: [did],
+    );
+    for (final row in rows) {
+      if (CsvNormalizer.norm(row['name'] as String) == normalized) {
+        return row['id'] as int;
+      }
+    }
+    final now = DateTime.now().toIso8601String();
+    return tx.insert('institutions', {
+      'district_id': did,
+      'name': name,
+      'created_at': now,
+      'updated_at': now,
+    });
+  }
 }

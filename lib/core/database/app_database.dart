@@ -632,8 +632,8 @@ class AppDatabase {
       final districtId = await _ensureDistrict(db, entry.key, districts[entry.key] ?? 99, now);
       for (final name in entry.value) {
         await db.rawInsert(
-          'INSERT OR IGNORE INTO institutions (district_id, name, total_staff, other_union_members, non_union_staff, created_at) VALUES (?, ?, 0, 0, 0, ?)',
-          [districtId, name, now],
+          'INSERT OR IGNORE INTO institutions (district_id, name, total_staff, other_union_members, non_union_staff, created_at, updated_at) VALUES (?, ?, 0, 0, 0, ?, ?)',
+          [districtId, name, now, now],
         );
       }
     }

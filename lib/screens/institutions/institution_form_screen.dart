@@ -222,7 +222,7 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
     } catch (e) {
       final msg = e.toString().contains('UNIQUE constraint failed')
           ? 'توجد مؤسسة بنفس الاسم في هذه المقاطعة مسبقاً.'
-          : 'تعذر الحفظ: $e';
+          : 'تعذّر حفظ المؤسسة. حاول مجددًا.';
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(msg)),
