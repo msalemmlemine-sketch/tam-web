@@ -90,7 +90,9 @@ class _RepresentativeOverviewScreenState
       final bytes = aggregate
           ? await RepresentativeSummaryPdf.build(
               analysis: RepresentativeAnalysis.fromSnapshot(fresh),
-              asOf: fresh.asOf)
+              asOf: fresh.asOf,
+              scopeLabel: fresh.name,
+              collectionPhone: fresh.collectionPhone)
           : await RepresentativePdf.build(fresh, member: selected);
       if (!mounted) return;
       final filename = aggregate

@@ -10,7 +10,8 @@ import 'package:tam_mobile/services/representative_summary_pdf.dart';
 RepresentativeOverview snapshot(List<RepresentativeMember> members,
         {String scope = 'district'}) =>
     RepresentativeOverview(
-        'النطاق التجريبي', scope, DateTime(2026, 12, 8), 100, members);
+        'النطاق التجريبي', scope, DateTime(2026, 12, 8), 100, members,
+        collectionPhone: '22222222');
 
 RepresentativeMember row(String school, int due, int paid, int remaining) =>
     RepresentativeMember('اسم فردي مستبعد', school, due, paid, remaining,
@@ -66,7 +67,10 @@ void main() {
       row('ثانوية ثانية', 1200, 900, 300)
     ]);
     final bytes = await RepresentativeSummaryPdf.build(
-        analysis: RepresentativeAnalysis.fromSnapshot(s), asOf: s.asOf);
+        analysis: RepresentativeAnalysis.fromSnapshot(s),
+        asOf: s.asOf,
+        scopeLabel: s.name,
+        collectionPhone: s.collectionPhone);
     expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
     final dir = Platform.environment['TAM_EXPORT_QA'];
     if (dir != null) await File('$dir/totals.pdf').writeAsBytes(bytes);

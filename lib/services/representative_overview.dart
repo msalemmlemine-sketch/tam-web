@@ -36,14 +36,11 @@ class RepresentativeOverview {
   final DateTime asOf;
   final int monthlyRate;
   final List<RepresentativeMember> members;
+  final String? collectionPhone;
 
   const RepresentativeOverview(
-    this.name,
-    this.scope,
-    this.asOf,
-    this.monthlyRate,
-    this.members,
-  );
+      this.name, this.scope, this.asOf, this.monthlyRate, this.members,
+      {this.collectionPhone});
 
   // The current scoped RPC does not expose member IDs. Never guess
   // which report to export when two people share a name in one institution.
@@ -142,6 +139,7 @@ class RepresentativeOverview {
       asOf,
       rate,
       List.unmodifiable(members),
+      collectionPhone: data['collection_phone'] as String?,
     );
   }
 }

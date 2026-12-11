@@ -5,13 +5,16 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'representative_analysis.dart';
+import 'representative_document_header.dart';
 
 class RepresentativeSummaryPdf {
   // Only institution totals are passed to this renderer. It cannot access
-  // individual names, payment histories or telephone numbers.
+  // individual names, payment histories or member telephone numbers.
   static Future<Uint8List> build({
     required RepresentativeAnalysis analysis,
     required DateTime asOf,
+    required String scopeLabel,
+    required String? collectionPhone,
   }) async {
     final regular =
         pw.Font.ttf(await rootBundle.load('assets/fonts/arabic_regular.ttf'));
@@ -19,6 +22,7 @@ class RepresentativeSummaryPdf {
         pw.Font.ttf(await rootBundle.load('assets/fonts/arabic_bold.ttf'));
     final doc = pw.Document(title: 'TAM aggregate institutional subscriptions');
     final isoDate = asOf.toIso8601String().split('T').first;
+    final header = await RepresentativeDocumentHeader.load(collectionPhone);
     pw.Widget cell(Object value) => pw.Text(
           value.toString(),
           style: const pw.TextStyle(fontSize: 9),
@@ -41,24 +45,15 @@ class RepresentativeSummaryPdf {
         ];
     doc.addPage(pw.MultiPage(
       pageFormat: PdfPageFormat.a4.landscape,
-      margin: const pw.EdgeInsets.all(32),
+      margin: const pw.EdgeInsets.symmetric(horizontal: 32, vertical: 22),
       maxPages: 250,
       textDirection: pw.TextDirection.rtl,
       theme: pw.ThemeData.withFont(base: regular, bold: bold),
-      header: (_) => pw.Padding(
-        padding: const pw.EdgeInsets.only(bottom: 12),
-        child: pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              pw.Text('تحالف أساتذة موريتانيا',
-                  style: pw.TextStyle(font: bold, color: PdfColors.teal900)),
-              pw.Text('الكشف الإجمالي لاشتراكات المؤسسات',
-                  style: pw.TextStyle(font: bold, fontSize: 18)),
-              pw.Row(children: [
-                pw.Text('الوضعية حتى: '),
-                pw.Text(isoDate, textDirection: pw.TextDirection.ltr)
-              ]),
-            ]),
+      header: (_) => header.build(
+        title: 'الكشف الإجمالي لاشتراكات المؤسسات',
+        subtitle: '$scopeLabel • الوضعية حتى: $isoDate',
+        bold: bold,
+        regular: regular,
       ),
       footer: (c) => pw.Text(
           'صفحة ${c.pageNumber} • المبالغ بالأوقية • عرض إجمالي دون أسماء المنتسبين',
@@ -66,9 +61,9 @@ class RepresentativeSummaryPdf {
       build: (_) => [
         pw.Text(
             'منذ يناير 2026 • النطاق المصرّح به للممثل فقط • ترتيب تنازلي حسب المتبقي'),
-        pw.SizedBox(height: 6),
+        pw.SizedBox(height: 4),
         pw.Text(RepresentativeAnalysis.metricNote),
-        pw.SizedBox(height: 12),
+        pw.SizedBox(height: 8),
         pw.TableHelper.fromTextArray(
           headers: const [
             'نسبة التسديد',
@@ -92,12 +87,13 @@ class RepresentativeSummaryPdf {
             row(analysis.total, label: 'الإجمالي'),
           ],
         ),
-        pw.SizedBox(height: 14),
+        pw.SizedBox(height: 8),
         pw.Text('قراءة المؤشرات',
             style: pw.TextStyle(font: bold, fontSize: 13)),
         for (final note in analysis.findings)
           pw.Padding(
-              padding: const pw.EdgeInsets.only(top: 5), child: pw.Text(note)),
+              padding: const pw.EdgeInsets.only(top: 3),
+              child: pw.Text(note, style: const pw.TextStyle(fontSize: 9))),
       ],
     ));
     return doc.save();

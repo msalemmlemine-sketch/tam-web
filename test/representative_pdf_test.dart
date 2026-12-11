@@ -16,7 +16,8 @@ const second =
   RepresentativePayment(2026, null, 123),
 ]);
 final snapshot = RepresentativeOverview(
-    'مقاطعة تجريبية', 'district', DateTime(2026, 12, 8), 100, [first, second]);
+    'مقاطعة تجريبية', 'district', DateTime(2026, 12, 8), 100, [first, second],
+    collectionPhone: '22222222');
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -35,6 +36,11 @@ void main() {
     if (dir != null) {
       await File('$dir/group.pdf').writeAsBytes(group);
       await File('$dir/individual.pdf').writeAsBytes(individual);
+      final institution = RepresentativeOverview(
+          'ثانوية المثال', 'institution', snapshot.asOf, 100, const [first],
+          collectionPhone: '22222222');
+      await File('$dir/institution.pdf')
+          .writeAsBytes(await RepresentativePdf.build(institution));
       final long = RepresentativeOverview(
           snapshot.name,
           snapshot.scope,
@@ -43,10 +49,18 @@ void main() {
           List.generate(
               110,
               (i) => RepresentativeMember('عضو تجريبي $i', 'ثانوية المثال',
-                  1200, 700, 500, first.payments)));
+                  1200, 700, 500, first.payments)),
+          collectionPhone: '22222222');
       await File('$dir/long.pdf')
           .writeAsBytes(await RepresentativePdf.build(long));
     }
+  });
+
+  test('missing destination does not produce a report without a header',
+      () async {
+    final noContact = RepresentativeOverview(
+        'scope', 'district', snapshot.asOf, 100, const [first]);
+    await expectLater(RepresentativePdf.build(noContact), throwsStateError);
   });
 
   test('individual selection rejects duplicates and changed records', () {

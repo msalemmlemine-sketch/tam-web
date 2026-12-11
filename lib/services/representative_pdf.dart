@@ -5,6 +5,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'representative_overview.dart';
+import 'representative_document_header.dart';
 
 /// Reports mirror the authorized representative view; no additional records or
 /// locally cached member tables are queried here.
@@ -28,6 +29,8 @@ class RepresentativePdf {
     final sumDue = rows.fold(0, (sum, row) => sum + row.due);
     final sumPaid = rows.fold(0, (sum, row) => sum + row.paid);
     final sumRemaining = rows.fold(0, (sum, row) => sum + row.remaining);
+    final header =
+        await RepresentativeDocumentHeader.load(snapshot.collectionPhone);
     final payments = [
       for (final row in rows)
         for (final item in row.payments) (row, item)
@@ -46,22 +49,11 @@ class RepresentativePdf {
       maxPages: 500,
       textDirection: pw.TextDirection.rtl,
       theme: pw.ThemeData.withFont(base: regular, bold: bold),
-      header: (context) => pw.Padding(
-        padding: const pw.EdgeInsets.only(bottom: 12),
-        child: pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Text('تحالف أساتذة موريتانيا',
-                style: pw.TextStyle(font: bold, color: PdfColors.teal900)),
-            pw.Text(member == null ? 'كشف اشتراكات جماعي' : 'كشف اشتراك فردي',
-                style: pw.TextStyle(font: bold, fontSize: 18)),
-            pw.Text('$scope: ${snapshot.name}'),
-            pw.Row(children: [
-              pw.Text('الوضعية حتى: '),
-              pw.Text(date, textDirection: pw.TextDirection.ltr),
-            ]),
-          ],
-        ),
+      header: (_) => header.build(
+        title: member == null ? 'كشف اشتراكات جماعي' : 'كشف اشتراك فردي',
+        subtitle: '$scope: ${snapshot.name} • الوضعية حتى: $date',
+        bold: bold,
+        regular: regular,
       ),
       footer: (context) => pw.Text(
         'صفحة ${context.pageNumber} • كشف متابعة وليس وصل دفع',
