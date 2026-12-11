@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../models/app_role.dart';
+import '../../services/permission_service.dart';
 import '../../repositories/district_repository.dart';
 import '../../repositories/member_repository.dart';
 import '../../services/fund_service.dart';
@@ -64,7 +66,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 const SizedBox(height: 16),
                 AppSection(title: 'ملخص المؤسسة', subtitle: 'الأرقام الحالية', child: Row(children: [Expanded(child: MetricCard(icon: Icons.people_alt_rounded, label: 'المنتسبون', value: '${data.membersCount}')), const SizedBox(width: 8), Expanded(child: MetricCard(icon: Icons.location_city_rounded, label: 'المقاطعات', value: '${data.districtsCount}'))])),
                 const SizedBox(height: 8),
-                AppSection(title: 'إجراءات سريعة', child: Row(children: [Expanded(child: _QuickAction(icon: Icons.person_add_alt_1, label: 'إضافة منتسب', onTap: () async { await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MemberFormScreen())); if (mounted) await _refresh(); })), const SizedBox(width: 8), Expanded(child: _QuickAction(icon: Icons.upload_file_rounded, label: 'استيراد CSV', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MemberImportScreen())))), const SizedBox(width: 8), Expanded(child: _QuickAction(icon: Icons.receipt_long_rounded, label: 'الاشتراكات', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SubscriptionsScreen()))))])),
+                if (PermissionService.role == AppRole.auditor)
+                  const ListTile(leading: Icon(Icons.visibility_outlined), title: Text('مراقب عام: قراءة فقط')),
+                if (PermissionService.role != AppRole.auditor)
+                  AppSection(title: 'إجراءات سريعة', child: Row(children: [Expanded(child: _QuickAction(icon: Icons.person_add_alt_1, label: 'إضافة منتسب', onTap: () async { await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MemberFormScreen())); if (mounted) await _refresh(); })), const SizedBox(width: 8), Expanded(child: _QuickAction(icon: Icons.upload_file_rounded, label: 'استيراد CSV', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MemberImportScreen())))), const SizedBox(width: 8), Expanded(child: _QuickAction(icon: Icons.receipt_long_rounded, label: 'الاشتراكات', onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SubscriptionsScreen()))))])),
                 const SizedBox(height: 8),
                 AppSection(
                   title: 'الصندوق',

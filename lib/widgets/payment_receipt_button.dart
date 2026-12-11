@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
 
+import '../models/app_role.dart';
+import '../services/permission_service.dart';
 import '../models/payment_method.dart';
 import '../services/export_service.dart';
 import '../services/file_delivery.dart';
 import '../services/payment_receipt_service.dart';
 
 void openPaymentReceipt(BuildContext context, int paymentId) {
+  if (PermissionService.role == AppRole.auditor) return;
   Navigator.of(context).push<void>(MaterialPageRoute(
     builder: (_) => _PaymentReceiptScreen(paymentId: paymentId),
   ));
@@ -18,7 +21,9 @@ class PaymentReceiptButton extends StatelessWidget {
   final int? paymentId;
 
   @override
-  Widget build(BuildContext context) => IconButton(
+  Widget build(BuildContext context) => PermissionService.role == AppRole.auditor
+      ? const SizedBox.shrink()
+      : IconButton(
         tooltip: 'وصل دفع PDF',
         icon: const Icon(Icons.receipt_long_outlined),
         onPressed: paymentId == null

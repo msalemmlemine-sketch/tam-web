@@ -6,6 +6,7 @@ import '../../services/admin_users_service.dart';
 import '../../services/cloud_config.dart';
 import '../../services/member_access_activation_service.dart';
 import '../../services/permission_service.dart';
+import 'union_auditor_screen.dart';
 
 /// شاشة إدارة الحسابات — محمية بصلاحية [Permission.manageSettings]،
 /// أي المدير (administrator) فقط وفق RolePermissions الحالية.
@@ -84,7 +85,7 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
       context: context,
       builder: (context) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          for (final r in AppRole.values)
+          for (final r in AppRole.values.where((r) => r != AppRole.auditor))
             ListTile(
               title: Text(r.label),
               trailing: user.role == r ? const Icon(Icons.check_rounded) : null,
@@ -298,7 +299,7 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
               DropdownButtonFormField<AppRole>(
                 value: selectedRole,
                 decoration: const InputDecoration(labelText: 'الدور', border: OutlineInputBorder()),
-                items: [for (final r in AppRole.values) DropdownMenuItem(value: r, child: Text(r.label))],
+                items: [for (final r in AppRole.values.where((r) => r != AppRole.auditor)) DropdownMenuItem(value: r, child: Text(r.label))],
                 onChanged: (r) => setSheetState(() => selectedRole = r ?? selectedRole),
               ),
               const SizedBox(height: 16),
@@ -364,6 +365,14 @@ class _AccountsManagementScreenState extends State<AccountsManagementScreen> {
       appBar: AppBar(
         title: const Text('إدارة الحسابات'),
         actions: [
+          if (CloudConfig.enabled && PermissionService.role == AppRole.administrator)
+            IconButton(
+              tooltip: 'تعيين مراقب عام',
+              icon: const Icon(Icons.visibility_outlined),
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(builder: (_) => const UnionAuditorScreen()),
+              ),
+            ),
           if (CloudConfig.enabled &&
               PermissionService.role == AppRole.administrator)
             IconButton(

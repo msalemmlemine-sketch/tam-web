@@ -4,6 +4,7 @@ enum AppRole {
   regionalCaptain,
   administrator,
   member,
+  auditor,
 }
 
 extension AppRoleX on AppRole {
@@ -13,6 +14,7 @@ extension AppRoleX on AppRole {
         AppRole.regionalCaptain => 'regional_captain',
         AppRole.administrator => 'administrator',
         AppRole.member => 'member',
+        AppRole.auditor => 'auditor',
       };
 
   String get label => switch (this) {
@@ -21,6 +23,7 @@ extension AppRoleX on AppRole {
         AppRole.regionalCaptain => 'النقيب الجهوي',
         AppRole.administrator => 'مدير النظام',
         AppRole.member => 'منتسب',
+        AppRole.auditor => 'مراقب عام (قراءة فقط)',
       };
 
   static AppRole fromKey(String? key) => switch (key) {
@@ -29,6 +32,7 @@ extension AppRoleX on AppRole {
         'regional_captain' => AppRole.regionalCaptain,
         'administrator' => AppRole.administrator,
         'member' => AppRole.member,
+        'auditor' => AppRole.auditor,
         _ => AppRole.organizationSecretary,
       };
 }
@@ -87,6 +91,8 @@ class RolePermissions {
         }.contains(permission),
       AppRole.administrator => true,
       AppRole.member => false,
+      AppRole.auditor => permission == Permission.viewReports ||
+          permission == Permission.viewAnalytics,
     };
   }
 }

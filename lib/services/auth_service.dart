@@ -66,7 +66,12 @@ class AuthService {
           return (result: LoginResult.mustChangePassword, user: user);
         }
         await CloudRealtimeSync.instance.start();
-        await CloudSyncEngine().sync();
+        final sync = await CloudSyncEngine().sync();
+        if (user.role == AppRole.auditor && sync.pulled != 1) {
+          await logout();
+          lastError = 'تعذّر تحميل سجلات المراقب العام من الخادم.';
+          return (result: LoginResult.unavailable, user: null);
+        }
         // A fresh browser gets the SQLite member row only after the first pull.
         final refreshed = user.role == AppRole.member
             ? await _loadCloudProfile(authUser.id)
@@ -96,13 +101,22 @@ class AuthService {
   }
 
   Future<AppUser?> _loadCloudProfile(String authId) async {
-    final row = await SupabaseService.client
-        .from('profiles')
-        .select('id,username,display_name,role,member_id,member_sync_uuid,is_active,must_change_password')
-        .eq('id', authId)
-        .maybeSingle();
+    const columns =
+        'id,username,display_name,role,member_id,member_sync_uuid,is_active,must_change_password';
+    final client = SupabaseService.client;
+    Map<String, dynamic>? row;
+    try {
+      row = await client.from('profiles').select('$columns,is_union_auditor')
+          .eq('id', authId).maybeSingle();
+    } on PostgrestException catch (e) {
+      if (e.code != '42703') rethrow;
+      row = await client.from('profiles').select(columns)
+          .eq('id', authId).maybeSingle();
+    }
     if (row == null) return null;
-    final role = AppRoleX.fromKey(row['role'] as String?);
+    final role = row['role'] == 'member' && row['is_union_auditor'] == true
+        ? AppRole.auditor
+        : AppRoleX.fromKey(row['role'] as String?);
     final localMemberId = role == AppRole.member
         ? await resolveCloudMemberId(
             syncUuid: row['member_sync_uuid'],
@@ -206,7 +220,8 @@ class AuthService {
         return user;
       } catch (_) {
         final cached = await _cachedUser();
-        if (cached?.cloudUserId == authUser.id && cached?.isActive == true) {
+        if (cached?.cloudUserId == authUser.id && cached?.isActive == true &&
+            cached?.role != AppRole.auditor) {
           return cached;
         }
         PermissionService.currentUser = null;

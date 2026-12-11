@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../models/app_role.dart';
+import 'permission_service.dart';
 import 'cloud_config.dart';
 import 'supabase_service.dart';
 import 'cloud_service.dart';
@@ -27,6 +29,18 @@ class CloudSyncEngine {
   Future<CloudSyncSummary> sync({int maxRows = 100}) async {
     if (!CloudConfig.enabled) {
       return const CloudSyncSummary(pushed: 0, pulled: 0, failed: 0);
+    }
+    if (PermissionService.role == AppRole.auditor) {
+      if (SupabaseService.session == null) {
+        return const CloudSyncSummary(pushed: 0, pulled: 0, failed: 1);
+      }
+      try {
+        await _cloud.pullAllToLocal();
+        return const CloudSyncSummary(pushed: 0, pulled: 1, failed: 0);
+      } catch (_) {
+        return const CloudSyncSummary(pushed: 0, pulled: 0, failed: 1,
+          errors: ['تعذّر تحديث بيانات المراقب.']);
+      }
     }
     var failed = 0;
     var pushed = 0;

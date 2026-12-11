@@ -2,6 +2,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:sqflite/sqflite.dart';
 
 import '../core/database/app_database.dart';
+import '../models/app_role.dart';
+import 'permission_service.dart';
 import 'cloud_config.dart';
 import 'supabase_service.dart';
 import 'sync_outbox.dart';
@@ -74,6 +76,16 @@ class CloudService {
   }
 
   Future<List<Map<String,dynamic>>> fetchAll(String table) async {
+    if (PermissionService.role == AppRole.auditor) {
+      const pageSize = 500;
+      final all = <Map<String, dynamic>>[];
+      for (var offset = 0; ; offset += pageSize) {
+        final page = await _client.from(table).select('*')
+            .order('id').range(offset, offset + pageSize - 1);
+        all.addAll(page);
+        if (page.length < pageSize) return all;
+      }
+    }
     final rows = await _client.from(table).select('*');
     return List<Map<String,dynamic>>.from(rows);
   }

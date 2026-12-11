@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../models/app_role.dart';
 import '../services/auth_service.dart';
+import '../services/cloud_sync_engine.dart';
 import 'auth/login_screen.dart';
 import 'root_shell.dart';
 
@@ -30,6 +32,12 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
       if (!hasSession) return false;
       final user = await _auth.currentUser();
       if (user == null) { await _auth.logout(); return false; }
+      if (user.role == AppRole.auditor &&
+          (!user.isActive || user.mustChangePassword ||
+              (await CloudSyncEngine().sync()).pulled != 1)) {
+        await _auth.logout();
+        return false;
+      }
       final expired = await _auth.isSessionExpired();
       if (expired) {
         await _auth.logout();

@@ -35,6 +35,9 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
   bool get _canEditIdentity =>
       PermissionService.can(Permission.manageInstitutions);
 
+  bool get _canSave => _canEditIdentity ||
+      (_isEditing && PermissionService.can(Permission.editInstitutionStats));
+
   @override
   void initState() {
     super.initState();
@@ -151,7 +154,7 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
   }
 
   Future<void> _save() async {
-    if (!_canEditIdentity && !_isEditing) {
+    if (!_canSave) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('لا تملك صلاحية إضافة مؤسسة جديدة'),
@@ -306,7 +309,7 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
                 remaining,
               ),
               const SizedBox(height: 24),
-              ElevatedButton.icon(
+              if (_canSave) ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   backgroundColor: const Color(0xFF0D5344),
@@ -462,6 +465,7 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
             const SizedBox(height: 12),
             TextFormField(
               controller: _staffCtrl,
+                    readOnly: !_canSave,
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(
                 labelText: 'إجمالي أساتذة وطاقم المؤسسة *',
@@ -508,6 +512,7 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
                 Expanded(
                   child: TextFormField(
                     controller: _sipesCtrl,
+                    readOnly: !_canSave,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'منتسبو SIPES',
@@ -522,6 +527,7 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
                 Expanded(
                   child: TextFormField(
                     controller: _snesCtrl,
+                    readOnly: !_canSave,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'منتسبو SNES',
@@ -540,6 +546,7 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
                 Expanded(
                   child: TextFormField(
                     controller: _otherUnionCtrl,
+                    readOnly: !_canSave,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'نقابات أخرى',
@@ -554,6 +561,7 @@ class _InstitutionFormScreenState extends State<InstitutionFormScreen> {
                 Expanded(
                   child: TextFormField(
                     controller: _nonUnionCtrl,
+                    readOnly: !_canSave,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'غير المنتسبين',

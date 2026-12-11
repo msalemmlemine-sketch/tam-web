@@ -23,7 +23,8 @@ class MoreScreen extends StatelessWidget {
     final role = PermissionService.role;
     final canReports = PermissionService.can(Permission.viewReports);
     final canInstitutions = PermissionService.can(Permission.manageInstitutions) ||
-        PermissionService.can(Permission.editInstitutionStats);
+        PermissionService.can(Permission.editInstitutionStats) ||
+        role == AppRole.auditor;
     final canImport = PermissionService.can(Permission.importData);
     final canManageSettings = PermissionService.can(Permission.manageSettings);
     return Scaffold(
@@ -51,7 +52,7 @@ class MoreScreen extends StatelessWidget {
           ]))),
         ],
         const SizedBox(height: 8),
-        if (PermissionService.can(Permission.viewReports))
+        if (PermissionService.can(Permission.viewReports) && role != AppRole.auditor)
           Card(child: _Item(icon: Icons.sync_rounded, title: 'المزامنة', subtitle: 'Supabase وOutbox وحالة العمليات المعلقة', onTap: () => _open(context, const SyncStatusScreen()))),
         const SizedBox(height: 8),
         Card(child: _Item(icon: Icons.lock_reset_rounded, title: 'تغيير كلمة المرور', subtitle: 'تحديث بيانات الدخول', onTap: () async {
