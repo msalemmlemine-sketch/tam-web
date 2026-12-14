@@ -13,6 +13,7 @@ import 'home/dashboard_screen.dart';
 import 'members/members_list_screen.dart';
 import 'members/member_self_status_screen.dart';
 import 'more/more_screen.dart';
+import 'reports/union_audit_screen.dart';
 import 'subscriptions/subscriptions_screen.dart';
 
 class RootShell extends StatefulWidget {
@@ -28,6 +29,7 @@ class _RootShellState extends State<RootShell> {
   @override
   void initState() {
     super.initState();
+    if (PermissionService.role == AppRole.auditor) return;
     _initializeAutomatedReminders();
     // يُفرِّغ صف انتظار مزامنة Supabase عند كل فتح للتطبيق (بالإضافة
     // لأي نقطة أخرى مستقبلية كـ"سحب للتحديث"). لا يفعل شيئًا إن لم
@@ -85,6 +87,9 @@ class _RootShellState extends State<RootShell> {
 
   @override
   Widget build(BuildContext context) {
+    if (PermissionService.role == AppRole.auditor) {
+      return const UnionAuditScreen();
+    }
     final destinations = _destinations;
     if (_index >= destinations.length) _index = 0;
     return Scaffold(

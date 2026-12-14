@@ -26,6 +26,17 @@ extension AppRoleX on AppRole {
         AppRole.auditor => 'مراقب عام (قراءة فقط)',
       };
 
+  // A cloud auditor is a linked member with the explicit server flag.
+  static AppRole fromCloudProfile(Map<String, dynamic> profile) =>
+      switch (profile['role']) {
+        'member' when profile['is_union_auditor'] == true => AppRole.auditor,
+        'organization_secretary' => AppRole.organizationSecretary,
+        'finance_secretary' => AppRole.financeSecretary,
+        'regional_captain' => AppRole.regionalCaptain,
+        'administrator' || 'admin' => AppRole.administrator,
+        _ => AppRole.member,
+      };
+
   static AppRole fromKey(String? key) => switch (key) {
         'organization_secretary' => AppRole.organizationSecretary,
         'finance_secretary' => AppRole.financeSecretary,

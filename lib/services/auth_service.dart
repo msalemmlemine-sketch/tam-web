@@ -114,9 +114,7 @@ class AuthService {
           .eq('id', authId).maybeSingle();
     }
     if (row == null) return null;
-    final role = row['role'] == 'member' && row['is_union_auditor'] == true
-        ? AppRole.auditor
-        : AppRoleX.fromKey(row['role'] as String?);
+    final role = AppRoleX.fromCloudProfile(row);
     final localMemberId = role == AppRole.member
         ? await resolveCloudMemberId(
             syncUuid: row['member_sync_uuid'],
