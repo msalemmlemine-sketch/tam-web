@@ -9,6 +9,7 @@ import '../../repositories/subscription_repository.dart';
 import '../../services/permission_service.dart';
 import '../../widgets/payment_receipt_button.dart';
 import '../reports/payments_report_screen.dart';
+import 'statement_preview_screen.dart';
 
 class SubscriptionsScreen extends StatefulWidget {
   const SubscriptionsScreen({super.key});
@@ -45,6 +46,14 @@ class _SubscriptionsScreenState extends State<SubscriptionsScreen> {
             ? 'الدفعات — أمين المالية'
             : 'الاشتراكات'),
         actions: [
+          if (StatementPreviewScreen.allowed)
+            IconButton(
+              tooltip: 'مطابقة كشف التحويلات',
+              icon: const Icon(Icons.fact_check_outlined),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => const StatementPreviewScreen(),
+              )),
+            ),
           if (PermissionService.can(Permission.viewReports))
             IconButton(
               tooltip: 'كشف الدفعات',
