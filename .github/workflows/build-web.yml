@@ -55,6 +55,14 @@ jobs:
             "--dart-define=SUPABASE_URL=$SUPABASE_URL" \
             "--dart-define=SUPABASE_PUBLISHABLE_KEY=$SUPABASE_PUBLISHABLE_KEY"
 
+      - name: تجهيز صفحة التحقق من البطاقة
+        env:
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          mkdir -p build/web/card
+          cp public-card/index.html public-card/card.css public-card/card.js build/web/card/
+          python3 public-card/write-public-config.py build/web/card/public-config.js
+
       - name: رفع الموقع
         uses: actions/upload-pages-artifact@v3
         with:
