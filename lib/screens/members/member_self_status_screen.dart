@@ -10,6 +10,10 @@ import '../../services/auth_service.dart';
 import '../../services/member_payment_history.dart';
 import '../../services/representative_overview.dart';
 import 'representative_overview_screen.dart';
+import 'member_card_screen.dart';
+import 'member_institution_history_screen.dart';
+import '../notifications/in_app_inbox_screen.dart';
+import '../more/union_member_services.dart';
 import '../../services/permission_service.dart';
 import '../../services/report_service.dart';
 import '../auth/change_password_screen.dart';
@@ -56,8 +60,10 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
       await _subRepo.paymentsForMember(memberId),
       throughYear: now.year,
     );
-    final ledger =
-        await ReportService().ledgerForMember(member, referenceDate: now);
+    final ledger = await ReportService().ledgerForMember(
+      member,
+      referenceDate: now,
+    );
 
     return _SelfData(
       member: member,
@@ -76,26 +82,35 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
       appBar: AppBar(
         title: const Text('وضعيتي المالية'),
         actions: [
+          const MyMemberCardButton(),
+          MemberInstitutionHistoryButton(
+            memberId: PermissionService.currentUser?.memberId,
+          ),
           PopupMenuButton<String>(
             onSelected: (value) async {
               final user = PermissionService.currentUser;
               if (value == 'password' && user != null) {
-                await Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) =>
-                      ChangePasswordScreen(userId: user.id, isForced: false),
-                ));
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        ChangePasswordScreen(userId: user.id, isForced: false),
+                  ),
+                );
               } else if (value == 'logout') {
                 await AuthService().logout();
                 if (context.mounted) {
                   Navigator.of(context).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const AuthGate()),
-                      (route) => false);
+                    MaterialPageRoute(builder: (_) => const AuthGate()),
+                    (route) => false,
+                  );
                 }
               }
             },
             itemBuilder: (_) => const [
               PopupMenuItem(
-                  value: 'password', child: Text('تغيير كلمة المرور')),
+                value: 'password',
+                child: Text('تغيير كلمة المرور'),
+              ),
               PopupMenuItem(value: 'logout', child: Text('تسجيل الخروج')),
             ],
           ),
@@ -111,12 +126,14 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
           final data = snapshot.data;
           if (data == null) {
             return const Center(
-                child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Text(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
                   'تعذّر العثور على بيانات المنتسب المرتبطة بهذا الحساب.',
-                  textAlign: TextAlign.center),
-            ));
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
           }
           final m = data.member;
           return RefreshIndicator(
@@ -131,6 +148,8 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                const InAppInboxTile(),
+                const UnionMemberServicesTile(),
                 FutureBuilder<bool>(
                   future: _canViewScope,
                   builder: (context, scope) => scope.data == true
@@ -139,20 +158,24 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
                           child: FilledButton.icon(
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
-                                  builder: (_) =>
-                                      const RepresentativeOverviewScreen()),
+                                builder: (_) =>
+                                    const RepresentativeOverviewScreen(),
+                              ),
                             ),
                             icon: const Icon(Icons.groups_outlined),
-                            label:
-                                const Text('وضعية منتسبي المؤسسة أو المقاطعة'),
+                            label: const Text(
+                              'وضعية منتسبي المؤسسة أو المقاطعة',
+                            ),
                           ),
                         )
                       : const SizedBox.shrink(),
                 ),
                 Text(m.name, style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 4),
-                Text(data.institution?.name ?? '—',
-                    style: Theme.of(context).textTheme.bodyMedium),
+                Text(
+                  data.institution?.name ?? '—',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
                 const SizedBox(height: 16),
                 Card(
                   child: Padding(
@@ -175,26 +198,36 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('حالة الاشتراك منذ يناير 2026',
-                            style: Theme.of(context).textTheme.titleMedium),
+                        Text(
+                          'حالة الاشتراك منذ يناير 2026',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                         const SizedBox(height: 8),
                         _row('الأشهر المستحقة', '${data.monthsElapsed}'),
-                        _row('إجمالي المستحق',
-                            '${data.totalDue.toStringAsFixed(0)} أوقية'),
-                        _row('المسدَّد من المستحقات',
-                            '${data.totalPaid.toStringAsFixed(0)} أوقية'),
-                        _row('المتبقي',
-                            '${data.remaining.toStringAsFixed(0)} أوقية',
-                            valueColor: data.remaining > 0
-                                ? Colors.red.shade700
-                                : Colors.green.shade700),
+                        _row(
+                          'إجمالي المستحق',
+                          '${data.totalDue.toStringAsFixed(0)} أوقية',
+                        ),
+                        _row(
+                          'المسدَّد من المستحقات',
+                          '${data.totalPaid.toStringAsFixed(0)} أوقية',
+                        ),
+                        _row(
+                          'المتبقي',
+                          '${data.remaining.toStringAsFixed(0)} أوقية',
+                          valueColor: data.remaining > 0
+                              ? Colors.red.shade700
+                              : Colors.green.shade700,
+                        ),
                       ],
                     ),
                   ),
                 ),
                 const SizedBox(height: 12),
-                Text('دفعات الاشتراك المحتسبة',
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  'دفعات الاشتراك المحتسبة',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 if (data.history.accounted.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
@@ -204,17 +237,22 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
                   ...data.history.accounted.map(_paymentTile),
                 if (data.history.upcoming.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  Text('دفعات مخصصة لسنوات قادمة',
-                      style: Theme.of(context).textTheme.titleMedium),
+                  Text(
+                    'دفعات مخصصة لسنوات قادمة',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                   ...data.history.upcoming.map(_paymentTile),
                 ],
                 const SizedBox(height: 12),
-                Text('أرشيف الدفعات قبل 2026',
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  'أرشيف الدفعات قبل 2026',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                      'هذه الدفعات محفوظة في السجل ولا تُخصم من مستحقات 2026 وما بعدها.'),
+                    'هذه الدفعات محفوظة في السجل ولا تُخصم من مستحقات 2026 وما بعدها.',
+                  ),
                 ),
                 if (data.history.archive.isEmpty)
                   const Text('لا توجد دفعات قديمة مسجلة.')
@@ -229,36 +267,39 @@ class _MemberSelfStatusScreenState extends State<MemberSelfStatusScreen> {
   }
 
   Widget _paymentTile(SubscriptionPayment p) => Card(
-        child: ListTile(
-          title: Text('${p.subscriptionAmount.toStringAsFixed(0)} أوقية'),
-          subtitle: Text('سنة الاستحقاق: ${p.paymentYear}'
-              '${p.paymentMonth != null ? '، شهر ${p.paymentMonth}' : ''}'
-              '${p.paymentDate != null ? '\nتاريخ القبض: ${p.paymentDate}' : ''}'),
-          trailing: p.directToExecutive
-              ? const Chip(label: Text('مباشر للتنفيذي'))
-              : null,
-        ),
-      );
+    child: ListTile(
+      title: Text('${p.subscriptionAmount.toStringAsFixed(0)} أوقية'),
+      subtitle: Text(
+        'سنة الاستحقاق: ${p.paymentYear}'
+        '${p.paymentMonth != null ? '، شهر ${p.paymentMonth}' : ''}'
+        '${p.paymentDate != null ? '\nتاريخ القبض: ${p.paymentDate}' : ''}',
+      ),
+      trailing: p.directToExecutive
+          ? const Chip(label: Text('مباشر للتنفيذي'))
+          : null,
+    ),
+  );
 
   Widget _row(String label, String value, {Color? valueColor}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label, style: const TextStyle(color: Colors.grey)),
-            Text(value,
-                style:
-                    TextStyle(fontWeight: FontWeight.w600, color: valueColor)),
-          ],
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label, style: const TextStyle(color: Colors.grey)),
+        Text(
+          value,
+          style: TextStyle(fontWeight: FontWeight.w600, color: valueColor),
         ),
-      );
+      ],
+    ),
+  );
 
   String _statusLabel(String status) => switch (status) {
-        'active' => 'نشط',
-        'inactive' => 'غير نشط',
-        'suspended' => 'موقوف',
-        _ => status,
-      };
+    'active' => 'نشط',
+    'inactive' => 'غير نشط',
+    'suspended' => 'موقوف',
+    _ => status,
+  };
 }
 
 class _SelfData {

@@ -8,6 +8,20 @@ import '../services/sync_outbox.dart';
 
 class MemberRepository {
   Future<Database> get _db => AppDatabase.instance.database;
+  Future<String?> cloudKeyForAdminCard(int id) async {
+    if (PermissionService.currentUser?.role != AppRole.administrator) {
+      throw StateError('يلزم حساب مدير النظام');
+    }
+    final db = await _db;
+    final rows = await db.query(
+      'members',
+      columns: ['sync_uuid'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.single['sync_uuid'] as String?;
+  }
 
   /// جلب صفحة واحدة من المنتسبين (Pagination) مع بحث اختياري
   /// بالاسم أو الدليل المالي أو رقم البطاقة أو الهاتف، وتصفية
@@ -38,7 +52,9 @@ class MemberRepository {
     }
     if (query != null && query.trim().isNotEmpty) {
       final like = '%${query.trim()}%';
-      where.add('(name LIKE ? OR guide LIKE ? OR card_no LIKE ? OR phone LIKE ?)');
+      where.add(
+        '(name LIKE ? OR guide LIKE ? OR card_no LIKE ? OR phone LIKE ?)',
+      );
       args.addAll([like, like, like, like]);
     }
 
@@ -74,14 +90,18 @@ class MemberRepository {
     }
     if (query != null && query.trim().isNotEmpty) {
       final like = '%${query.trim()}%';
-      where.add('(name LIKE ? OR guide LIKE ? OR card_no LIKE ? OR phone LIKE ?)');
+      where.add(
+        '(name LIKE ? OR guide LIKE ? OR card_no LIKE ? OR phone LIKE ?)',
+      );
       args.addAll([like, like, like, like]);
     }
 
-    final result = Sqflite.firstIntValue(await db.rawQuery(
-      'SELECT COUNT(*) FROM members${where.isEmpty ? '' : ' WHERE ${where.join(' AND ')}'}',
-      args,
-    ));
+    final result = Sqflite.firstIntValue(
+      await db.rawQuery(
+        'SELECT COUNT(*) FROM members${where.isEmpty ? '' : ' WHERE ${where.join(' AND ')}'}',
+        args,
+      ),
+    );
     return result ?? 0;
   }
 
@@ -111,8 +131,12 @@ class MemberRepository {
   Future<int> update(Member member) async {
     PermissionService.require(Permission.manageMembers);
     final db = await _db;
-    final count = await db.update('members', member.toMap(),
-        where: 'id = ?', whereArgs: [member.id]);
+    final count = await db.update(
+      'members',
+      member.toMap(),
+      where: 'id = ?',
+      whereArgs: [member.id],
+    );
     await const SyncOutbox().enqueueUpsert(
       db: db,
       table: 'members',
@@ -176,7 +200,12 @@ class MemberRepository {
     if (count > 0) {
       final row = await db.query('members', where: 'id = ?', whereArgs: [id]);
       if (row.isNotEmpty) {
-        await const SyncOutbox().enqueueUpsert(db: db, table: 'members', localRowId: id, row: row.first);
+        await const SyncOutbox().enqueueUpsert(
+          db: db,
+          table: 'members',
+          localRowId: id,
+          row: row.first,
+        );
       }
     }
     return count;
@@ -194,7 +223,12 @@ class MemberRepository {
     if (count > 0) {
       final row = await db.query('members', where: 'id = ?', whereArgs: [id]);
       if (row.isNotEmpty) {
-        await const SyncOutbox().enqueueUpsert(db: db, table: 'members', localRowId: id, row: row.first);
+        await const SyncOutbox().enqueueUpsert(
+          db: db,
+          table: 'members',
+          localRowId: id,
+          row: row.first,
+        );
       }
     }
     return count;
@@ -206,20 +240,35 @@ class MemberRepository {
   Future<int> hardDelete(int id) async {
     PermissionService.require(Permission.deleteMembers);
     final db = await _db;
-    final existing = await db.query('members', columns: ['sync_uuid'], where: 'id = ?', whereArgs: [id], limit: 1);
-    final syncUuid = existing.isEmpty ? null : existing.first['sync_uuid'] as String?;
+    final existing = await db.query(
+      'members',
+      columns: ['sync_uuid'],
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    final syncUuid = existing.isEmpty
+        ? null
+        : existing.first['sync_uuid'] as String?;
     final count = await db.delete('members', where: 'id = ?', whereArgs: [id]);
     if (count > 0) {
-      await const SyncOutbox().enqueueDelete(db: db, table: 'members', localRowId: id, syncUuid: syncUuid);
+      await const SyncOutbox().enqueueDelete(
+        db: db,
+        table: 'members',
+        localRowId: id,
+        syncUuid: syncUuid,
+      );
     }
     return count;
   }
 
   Future<int> countAll({bool includeArchived = false}) async {
     final db = await _db;
-    final result = Sqflite.firstIntValue(await db.rawQuery(
-      'SELECT COUNT(*) FROM members${includeArchived ? '' : ' WHERE is_archived = 0'}',
-    ));
+    final result = Sqflite.firstIntValue(
+      await db.rawQuery(
+        'SELECT COUNT(*) FROM members${includeArchived ? '' : ' WHERE is_archived = 0'}',
+      ),
+    );
     return result ?? 0;
   }
 

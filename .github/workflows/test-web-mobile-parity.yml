@@ -1,0 +1,47 @@
+name: Validate TAM browser parity
+on:
+  push:
+    branches: [dot/tam-web-parity-1516]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare Web without production keys
+        run: |
+          flutter create --platforms=web --org com.tam.mobile .
+          flutter pub get
+          dart run sqflite_common_ffi_web:setup
+          dart run flutter_launcher_icons -f web_launcher_icons.yaml
+          python3 tools/configure_web.py
+      - name: Test role gates and PDF output using synthetic records
+        env:
+          TAM_CARD_QR_PROOF: /tmp/tam-qr-proof
+        run: flutter test test/two_sided_card_test.dart test/web_parity_permissions_test.dart test/payment_allocation_rules_test.dart test/union_auditor_permissions_test.dart test/integration/arabic_report_pdf_layout_test.dart test/integration/report_ledger_integration_test.dart
+      - name: Check QR decoding and exact number on rendered exports
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y poppler-utils zbar-tools
+          d=/tmp/tam-qr-proof
+          for kind in camera internal preview; do
+            pdftoppm -f 2 -l 2 -r 240 -png -singlefile "$d/$kind.pdf" "$d/$kind"
+          done
+          test "$(zbarimg --quiet --raw "$d/camera.png")" = 'https://msalemmlemine-sketch.github.io/tam-web/card/#20261215abcdef01987654abcdef0123'
+          test "$(zbarimg --quiet --raw "$d/internal.png")" = 'TAMCARD2:20261215abcdef01987654abcdef0123'
+          if zbarimg --quiet --raw "$d/preview.png"; then exit 1; fi
+          pdftotext -f 1 -l 1 "$d/camera.pdf" - | grep -F 'APM05-02-0007'
+      - name: Run role and entry tests in Chrome
+        run: flutter test --platform chrome test/web_parity_permissions_test.dart
+      - name: Compile the browser release
+        run: |
+          flutter build web --release --base-href /tam-web/
+          test -s build/web/main.dart.js
+          test -s build/web/sqlite3.wasm
+          test -s public-card/index.html
