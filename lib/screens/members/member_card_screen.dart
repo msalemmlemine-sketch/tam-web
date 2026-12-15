@@ -293,7 +293,7 @@ class _MemberCardScreenState extends State<_MemberCardScreen>
           throw const FormatException('Photo too large');
         }
         final data = BytesBuilder(copy: false);
-        await for (final part in file.openRead()) {
+        await for (final part in file.readAsByteStream()) {
           if (data.length + part.length > MemberCardPhoto.maxInputBytes) {
             throw const FormatException('Photo too large');
           }
