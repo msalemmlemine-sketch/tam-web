@@ -42,6 +42,7 @@ splash = """
       <p id="tam-start-status">جارٍ تحميل التطبيق…</p>
       <button id="tam-start-retry" hidden onclick="location.reload()">إعادة المحاولة</button>
       <div id="tam-start-help" hidden>
+        <a href="?slow=1">تشغيل للاتصال الضعيف (تحميل على أجزاء)</a>
         <a href="?compat=1">تشغيل بمحرك العرض المتوافق</a>
         <a href="diagnostic.html">فحص الاتصال وتوافق الهاتف</a>
       </div>
@@ -50,7 +51,7 @@ splash = """
   </div>
 """
 s = s.replace("<body>", "<body>" + splash, 1)
-s = s.replace("</head>", '  <link rel="preload" href="main.dart.js" as="script">\n</head>', 1)
+
 # Distinguish newly deployed entry points without clearing browser databases or sessions.
 revision = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
 s = s.replace('src="flutter_bootstrap.js"', f'src="flutter_bootstrap.js?v={revision}"')

@@ -58,6 +58,9 @@ jobs:
             "--dart-define=SUPABASE_URL=$SUPABASE_URL" \
             "--dart-define=SUPABASE_PUBLISHABLE_KEY=$SUPABASE_PUBLISHABLE_KEY"
 
+      - name: إنشاء ملفات تنزيل مجزأة للاتصال الضعيف
+        run: python3 tools/build_slow_transport.py
+
       - name: تجهيز صفحة التحقق من البطاقة
         env:
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}

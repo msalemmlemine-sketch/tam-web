@@ -19,7 +19,7 @@
   const fail = () => {
     if (ready) return;
     delayed = true;
-    if (status) status.textContent = stage + ' — تعذّر إكمال هذه المرحلة.';
+    if (status) status.textContent = stage + (slow ? ' — تعذّر إكمال التحميل الآن. الأجزاء المكتملة محفوظة؛ اضغط إعادة المحاولة للاستئناف.' : ' — تعذّر إكمال هذه المرحلة.');
     if (retry) retry.hidden = false;
     if (help) help.hidden = false;
   };
@@ -29,13 +29,25 @@
   }, {once: true});
   window.addEventListener('unhandledrejection', fail);
   window.setTimeout(() => { delayed = true; update(); }, 25000);
-  const compatible = new URLSearchParams(location.search).get('compat') === '1';
+  const params = new URLSearchParams(location.search);
+  const slow = params.get('slow') === '1';
+  const compatible = params.get('compat') === '1';
   const config = {canvasKitBaseUrl: new URL('canvaskit/', document.baseURI).href};
   if (compatible) config.canvasKitVariant = 'full';
-  advance(stage);
-  _flutter.loader.load({
-    config,
-    serviceWorkerSettings: {serviceWorkerVersion: {{flutter_service_worker_version}}},
+  const start = async () => {
+    if (slow) {
+      const revision = new URL(document.currentScript.src).searchParams.get('v');
+      advance('وضع الاتصال الضعيف — جارٍ إعداد التنزيل المجزأ');
+      const module = await import(new URL('tam-slow.js?v=' + revision, document.baseURI).href);
+      const local = await module.prepareSlow(advance);
+      config.canvasKitBaseUrl = local.canvasKitBaseUrl;
+      config.canvasKitVariant = 'full';
+      for (const build of _flutter.buildConfig.builds) {
+        if (build.compileTarget === 'dart2js') build.mainJsPath = local.mainJsPath;
+      }
+    }
+    advance('1/3 — تنزيل ملفات التطبيق');
+    const options = {config,
     onEntrypointLoaded: async (engineInitializer) => {
       try {
         advance('2/3 — تجهيز محرّك عرض الواجهة');
@@ -46,5 +58,10 @@
         fail();
       }
     },
-  }).catch(fail);
+    };
+    // The generated Flutter worker is obsolete. Never replace our optional
+    // static-only transport worker, nor modify existing user databases.
+    await _flutter.loader.load(options);
+  };
+  start().catch(fail);
 })();
