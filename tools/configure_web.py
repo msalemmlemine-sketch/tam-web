@@ -4,6 +4,8 @@
 import json
 import pathlib
 import re
+import shutil
+import subprocess
 
 TITLE = "تام — سجل المنتسبين"
 DESC = "سجل منتسبي نقابة تحالف أساتذة موريتانيا"
@@ -17,6 +19,36 @@ s = re.sub(r'(<meta name="description" content=")[^"]*(")', rf"\g<1>{DESC}\g<2>"
 s = re.sub(r'(<meta name="apple-mobile-web-app-title" content=")[^"]*(")', r"\g<1>تام\g<2>", s, count=1)
 if 'name="theme-color"' not in s:
     s = s.replace("</head>", f'  <meta name="theme-color" content="{THEME}">\n</head>', 1)
+# Give visitors immediate, lightweight feedback before the Flutter engine loads.
+splash = """
+  <style>
+    #tam-startup { position: fixed; inset: 0; display: grid; place-items: center;
+      background: #f1f8f6; color: #0d5344; font: 16px system-ui, sans-serif;
+      text-align: center; padding: 20px; box-sizing: border-box; z-index: 9999; }
+    #tam-startup strong { display: block; font-size: 24px; margin-bottom: 12px; }
+    #tam-start-retry { border: 0; border-radius: 10px; padding: 12px 24px;
+      color: white; background: #0d5344; font: inherit; margin-top: 12px; }
+    #tam-start-retry[hidden] { display: none; }
+    @media (prefers-color-scheme: dark) {
+      #tam-startup { background: #12342e; color: #e2f5ed; }
+    }
+  </style>
+  <div id="tam-startup" dir="rtl">
+    <div role="status" aria-live="polite">
+      <strong>تام — سجل المنتسبين</strong>
+      <p id="tam-start-status">جارٍ تحميل التطبيق…</p>
+      <button id="tam-start-retry" hidden onclick="location.reload()">إعادة المحاولة</button>
+      <noscript>يجب تفعيل JavaScript لتشغيل التطبيق.</noscript>
+    </div>
+  </div>
+"""
+s = s.replace("<body>", "<body>" + splash, 1)
+# Distinguish newly deployed entry points without clearing browser databases or sessions.
+revision = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
+s = s.replace('src="flutter_bootstrap.js"', f'src="flutter_bootstrap.js?v={revision}"')
+# Handle a failed bootstrap download before its own error handlers can run.
+s = s.replace('async></script>', """async onerror="document.getElementById('tam-start-status').textContent='تعذّر تنزيل التطبيق. تحقق من الاتصال بالإنترنت.'; document.getElementById('tam-start-retry').hidden=false"></script>""", 1)
+shutil.copyfile(pathlib.Path(__file__).with_name("flutter_bootstrap.js"), "web/flutter_bootstrap.js")
 idx.write_text(s, encoding="utf-8")
 
 mf = pathlib.Path("web/manifest.json")

@@ -41,7 +41,7 @@ jobs:
         run: flutter test --platform chrome test/web_parity_permissions_test.dart test/web_collection_permissions_test.dart test/collection_analysis_test.dart test/district_collection_test.dart
       - name: Compile the browser release
         run: |
-          flutter build web --release --base-href /tam-web/
+          flutter build web --release --no-web-resources-cdn --base-href /tam-web/
           test -s build/web/main.dart.js
           test -s build/web/sqlite3.wasm
           test -s public-card/index.html
