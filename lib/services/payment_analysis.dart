@@ -9,7 +9,7 @@ class CollectionGroup {
   final String name;
   final String district;
   final bool known;
-  int members = 0, eligible = 0, fullyPaid = 0;
+  int members = 0, eligible = 0, fullyPaid = 0, partiallyPaid = 0, unpaid = 0;
   int due = 0, settled = 0, allocatedCredit = 0;
   int cumulativeDue = 0, cumulativeSettled = 0;
   int receipts = 0, subscription = 0;
@@ -26,11 +26,38 @@ class CollectionGroup {
     members++;
     if (l.due > 0) {
       eligible++;
-      if (l.remaining == 0) fullyPaid++;
+      if (l.remaining == 0) {
+        fullyPaid++;
+      } else if (l.settled > 0) {
+        partiallyPaid++;
+      } else {
+        unpaid++;
+      }
     }
     due += l.due;
     settled += l.settled;
     allocatedCredit += l.unallocated;
+  }
+
+  /// Aggregates the displayed subset without recomputing or changing a ledger.
+  static CollectionGroup subtotal(String label, Iterable<CollectionGroup> rows) {
+    final result = CollectionGroup('subtotal', label, '');
+    for (final g in rows) {
+      result.members += g.members;
+      result.eligible += g.eligible;
+      result.fullyPaid += g.fullyPaid;
+      result.partiallyPaid += g.partiallyPaid;
+      result.unpaid += g.unpaid;
+      result.due += g.due;
+      result.settled += g.settled;
+      result.allocatedCredit += g.allocatedCredit;
+      result.cumulativeDue += g.cumulativeDue;
+      result.cumulativeSettled += g.cumulativeSettled;
+      result.receipts += g.receipts;
+      result.subscription += g.subscription;
+      result.undated += g.undated;
+    }
+    return result;
   }
 
   void addCumulative(SubscriptionLedger ledger) {
@@ -153,10 +180,19 @@ class CollectionAnalysis {
     rows.sort((a, b) {
       final byAmount = a.subscription.compareTo(b.subscription);
       if (byAmount != 0) return byAmount;
-      final byRate = (a.settled * b.due).compareTo(b.settled * a.due);
-      return byRate != 0 ? byRate : a.label.compareTo(b.label);
+      // Show the biggest exposure first when actual cash receipts tie.
+      final byDue = b.due.compareTo(a.due);
+      if (byDue != 0) return byDue;
+      final byDebt = b.cumulativeDebt.compareTo(a.cumulativeDebt);
+      return byDebt != 0 ? byDebt : a.label.compareTo(b.label);
     });
     return rows;
+  }
+
+  List<CollectionGroup> get zeroCash => leastCash.where((g) => g.subscription == 0).toList();
+  List<CollectionGroup> get lowestCashTies {
+    final ordered = leastCash;
+    return ordered.isEmpty ? [] : ordered.where((g) => g.subscription == ordered.first.subscription).toList();
   }
 
   List<CollectionGroup> get debtPriority {
@@ -176,29 +212,45 @@ class CollectionAnalysis {
 
   List<String> get findings {
     final t = total;
+    final cashTies = lowestCashTies;
+    final zeros = zeroCash;
+    final knownNoDue = institutions.where((g) => g.known && g.due == 0).length;
     final lines = <String>[
       'يتناول التقرير اشتراكات سنة $year وحدها، خلال الفترة $period، ويعرض وضعية الاستحقاقات والتسويات حتى تاريخ نهاية الفترة. مصدر الأرقام: $source.',
-      'بلغ إجمالي الاشتراكات المقبوضة خلال الفترة ${t.subscription} أوقية. وبلغ عدد عمليات الاشتراك المسجلة ${t.receipts}. استُبعدت رسوم البطاقات والمصاريف والعمليات التي لا تتضمن اشتراكاً.',
+      'بلغ إجمالي الاشتراكات المقبوضة خلال الفترة ${t.subscription} أوقية جديدة. وبلغ عدد عمليات الاشتراك المسجلة ${t.receipts}. استُبعدت رسوم البطاقات والمصاريف والعمليات التي لا تتضمن اشتراكاً.',
       if (t.due > 0)
-        'بلغ إجمالي المستحقات في السنة المختارة ${t.due} أوقية، وسُوّي منها ${t.settled} أوقية، بنسبة ${rateText(t.collectionRate)}. وبلغ الرصيد المتبقي ${t.remaining} أوقية. بلغ عدد المنتسبين ذوي الاستحقاق ${t.eligible}، وعدد من سوّوا رصيدهم بالكامل ${t.fullyPaid}، بنسبة ${rateText(t.memberRate)}.'
+        'بلغ إجمالي المستحقات في السنة المختارة ${t.due} أوقية جديدة، وسُوّي منها ${t.settled} أوقية جديدة، بنسبة ${rateText(t.collectionRate)}. وبلغ الرصيد المتبقي ${t.remaining} أوقية جديدة. بلغ عدد المنتسبين ذوي الاستحقاق ${t.eligible}؛ منهم ${t.fullyPaid} تمت تسوية رصيدهم بالكامل، و${t.partiallyPaid} تمت تسوية رصيدهم جزئياً، و${t.unpaid} دون تسوية مسجلة في السنة المختارة.'
       else
         'لا توجد مستحقات قابلة للقياس في البيانات المتاحة، لذلك لا تُحتسب نسبة التحصيل ولا يُستنتج مستوى التزام المؤسسات من غياب الدفعات.',
       if (t.priorDebt == 0)
-        'لا توجد ديون مستحقة عن سنوات سابقة لسنة التقرير منذ 2026، ولذلك يطابق الرصيد التراكمي المتبقي رصيد السنة المختارة؛ ويُعرضان في مؤشر موحّد بقيمة ${t.remaining} أوقية.'
+        'لا توجد ديون مستحقة عن سنوات سابقة لسنة التقرير منذ 2026، ولذلك يطابق الرصيد التراكمي المتبقي رصيد السنة المختارة؛ ويُعرضان في مؤشر موحّد بقيمة ${t.remaining} أوقية جديدة.'
       else
-        'بلغ رصيد الديون المتراكمة منذ 2026 حتى نهاية الفترة ${t.cumulativeDebt} أوقية، موزعة على ${t.priorDebt} أوقية عن السنوات السابقة و${t.remaining} أوقية عن السنة المختارة. لا يشمل هذا الرصيد أي استحقاق قبل 2026.',
+        'بلغ رصيد الديون المتراكمة منذ 2026 حتى نهاية الفترة ${t.cumulativeDebt} أوقية جديدة، موزعة على ${t.priorDebt} أوقية جديدة عن السنوات السابقة و${t.remaining} أوقية جديدة عن السنة المختارة. لا يشمل هذا الرصيد أي استحقاق قبل 2026.',
       if (ranked.isNotEmpty) ...[
         if (ranked.length == 1)
-          'سجلت ${ranked.first.label} نسبة تسوية بلغت ${rateText(ranked.first.collectionRate)}. ولا توجد مؤسسة أخرى ذات مستحقات قابلة للمقارنة.'
+          'سجلت المؤسسة الوحيدة ذات المستحقات القابلة للمقارنة نسبة تسوية بلغت ${rateText(ranked.first.collectionRate)}. ولا توجد مؤسسة أخرى ذات مستحقات قابلة للمقارنة.'
         else if (ranked.first.settled * ranked.last.due ==
             ranked.last.settled * ranked.first.due)
           'تساوت نسب التسوية لدى جميع المؤسسات ذات المستحقات القابلة للمقارنة، وبلغت النسبة ${rateText(ranked.first.collectionRate)}.'
         else
-          'سجلت ${ranked.first.label} أعلى نسبة تسوية بلغت ${rateText(ranked.first.collectionRate)}. وسُجلت أدنى نسبة لدى ${ranked.last.label}، وبلغت ${rateText(ranked.last.collectionRate)}.',
+          'بلغت أعلى نسبة تسوية ${rateText(ranked.first.collectionRate)}، وأدناها ${rateText(ranked.last.collectionRate)}. تعرض أسماء المؤسسات في جدول المؤشرات والترتيب المفصل.',
         'بلغ عدد المؤسسات ذات المستحقات ${ranked.length}. وبلغ عدد المؤسسات التي سوّت مستحقاتها بالكامل ${ranked.where((g) => g.remaining == 0).length}، بينما بلغ عدد المؤسسات التي لم تسجل أي تسوية ${ranked.where((g) => g.settled == 0).length}. ولا تُصنّف المؤسسات التي لا مستحقات عليها على أنها متأخرة.',
-        'وعند ترتيب المؤسسات بحسب قيمة الاشتراكات المقبوضة خلال الفترة، لا بحسب نسبة الالتزام، تأتي ${leastCash.first.label} في أدنى الترتيب بمبلغ ${leastCash.first.subscription} أوقية. ويجب مراعاة حجم المؤسسة واستحقاقاتها عند تفسير هذا الرقم.',
+        if (zeros.isNotEmpty)
+          'لم تسجل ${zeros.length} مؤسسة ذات استحقاق أي مقبوضات اشتراك خلال الفترة. أكبر استحقاق بينها ${zeros.first.due} أوقية جديدة، وترد المؤسسة في جدول المؤشرات؛ وتُرتب المؤسسات المتساوية في المقبوضات حسب حجم الاستحقاق ثم الدين التراكمي، لا أبجدياً.',
+        if (cashTies.isNotEmpty && cashTies.first.subscription != 0)
+          'أدنى قيمة للمقبوضات خلال الفترة ${cashTies.first.subscription} أوقية جديدة، اشتركت فيها ${cashTies.length} مؤسسة. أكبر استحقاق ضمن هذه المجموعة ${cashTies.first.due} أوقية جديدة وترد المؤسسة في جدول المؤشرات. لا تعادل قيمة المقبوضات وحدها نسبة التسوية.',
       ],
+      'عدد المؤسسات المسجلة التي لا مستحقات عليها في السنة المختارة: $knownNoDue. تعرض في قائمة مستقلة ولا تدخل ترتيب الالتزام.',
     ];
+    if (months.isNotEmpty && t.subscription > 0) {
+      final peak = months.reduce((a, b) => a.subscription >= b.subscription ? a : b);
+      final endMonths = months.where((g) => int.tryParse(g.name.split('/').last) != null && int.parse(g.name.split('/').last) >= 9).toList();
+      final endCash = endMonths.fold<int>(0, (sum, g) => sum + g.subscription);
+      lines.add('سُجل أعلى تحصيل شهري في ${peak.name} بمبلغ ${peak.subscription} أوقية جديدة.');
+      if (endMonths.isNotEmpty) {
+        lines.add('خلال الأشهر المشمولة من سبتمبر إلى ديسمبر بلغت المقبوضات ${endCash} أوقية جديدة، بنسبة ${rateText(endCash * 100 / t.subscription)} من مقبوضات الفترة المختارة.');
+      }
+    }
     final comparable = districts.where((d) => d.known && d.due > 0).toList()
       ..sort((a, b) => (b.settled * a.due).compareTo(a.settled * b.due));
     if (comparable.length > 1) {
@@ -212,7 +264,7 @@ class CollectionAnalysis {
     }
     if (t.allocatedCredit != 0) {
       lines.add(
-        'بلغ صافي المبلغ المقبوض غير المخصص للاستحقاقات القائمة ${t.allocatedCredit} أوقية وفق دفتر الاشتراكات؛ ولا يُعد تسوية إضافية.',
+        'بلغ صافي المبلغ المقبوض غير المخصص للاستحقاقات القائمة ${t.allocatedCredit} أوقية جديدة وفق دفتر الاشتراكات؛ ولا يُعد تسوية إضافية.',
       );
     }
     if (t.undated > 0 ||
@@ -236,12 +288,12 @@ class CollectionAnalysis {
 
   List<String> get recommendations => [
     if (debtPriority.isNotEmpty)
-      'توجيه المتابعة أولاً إلى ${debtPriority.take(3).map((g) => '${g.label}: ${g.cumulativeDebt} أوقية').join('؛ ')}، وفق حجم الرصيد التراكمي المتبقي، ثم إعادة قياس التسوية بعد التحصيل.'
+      'توجيه المتابعة أولاً إلى المؤسسات الأعلى رصيداً تراكمياً بحسب جدول الأولويات، ثم إعادة قياس التسوية بعد التحصيل.'
     else if (total.due > 0)
       'المحافظة على التسوية ومراجعة سجلات الاشتراكات والدفعات دورياً.'
     else
       'مراجعة اكتمال سجل المنتسبين والاستحقاقات قبل إصدار أحكام عن مستوى الالتزام.',
-    if (leastCash.isNotEmpty && leastCash.first.subscription == 0) 'مراجعة المؤسسات ذات الاستحقاق التي لم تسجل قبض اشتراكات في الفترة، والتحقق من التحويلات أو التسجيل المتأخر قبل اتخاذ إجراءات.',
+    if (zeroCash.isNotEmpty) 'مراجعة المؤسسات ذات الاستحقاق التي لم تسجل قبض اشتراكات في الفترة، والتحقق من التحويلات أو التسجيل المتأخر قبل اتخاذ إجراءات.',
     if (unmatched +
             inconsistent +
             missingGeography +

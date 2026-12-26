@@ -9,6 +9,7 @@ import 'package:tam_mobile/services/collection_report_service.dart';
 import 'package:tam_mobile/core/database/app_database.dart';
 
 import '../collection_analysis_fixture.dart';
+import '../collection_review_fixture.dart';
 import 'test_helper.dart';
 
 void main() {
@@ -99,6 +100,19 @@ void main() {
       final bytes = await ExportService().buildCollectionReport(long);
       expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
       if (Platform.environment['TAM_COLLECTION_QA_LONG'] case final path?) {
+        await File(path).writeAsBytes(bytes);
+      }
+    } finally {
+      await closeTestDatabase(dir);
+    }
+  });
+
+  test('43 synthetic institutions render compact review PDF with separate non-due list', () async {
+    final dir = await openFreshTestDatabase();
+    try {
+      final bytes = await ExportService().buildCollectionReport(reviewFixture());
+      expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+      if (Platform.environment['TAM_COLLECTION_QA_REVIEW'] case final path?) {
         await File(path).writeAsBytes(bytes);
       }
     } finally {

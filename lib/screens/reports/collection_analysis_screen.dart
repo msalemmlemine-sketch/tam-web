@@ -177,20 +177,20 @@ class _CollectionAnalysisScreenState extends State<CollectionAnalysisScreen> {
             ],
             const SizedBox(height: 8),
             Text(
-              'المستحق: ${g.due} · المسوّى: ${g.settled} · المتبقي: ${g.remaining} أوقية',
+              'المستحق: ${g.due} · المسوّى: ${g.settled} · المتبقي: ${g.remaining} MRU',
             ),
             const SizedBox(height: 3),
             if (g.priorDebt != 0)
               Text(
-                'ديون منذ 2026: ${g.cumulativeDebt} أوقية',
+                'ديون منذ 2026: ${g.cumulativeDebt} MRU',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
             Text(
-              'الاشتراكات المقبوضة خلال الفترة: ${g.subscription} أوقية',
+              'الاشتراكات المقبوضة خلال الفترة: ${g.subscription} MRU',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             Text(
-              'مسددون بالكامل: ${g.fullyPaid} / ${g.eligible} · عمليات: ${g.receipts}',
+              'كامل: ${g.fullyPaid} · جزئي: ${g.partiallyPaid} · دون تسوية: ${g.unpaid} · ذوو الاستحقاق: ${g.eligible} · عمليات: ${g.receipts}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -305,7 +305,7 @@ class _CollectionAnalysisScreenState extends State<CollectionAnalysisScreen> {
                 crossAxisSpacing: 8,
                 children: [
                   _metric(
-                    'الاشتراكات المقبوضة (أوقية)',
+                    'الاشتراكات المقبوضة (MRU)',
                     '${t.subscription}',
                     colors.primary,
                   ),
@@ -431,7 +431,7 @@ class _CollectionAnalysisScreenState extends State<CollectionAnalysisScreen> {
                   title: Text(g.name),
                   subtitle: Text('المستحق ${g.due} · المسوّى ${g.settled}'),
                   trailing: Text(
-                    '${g.remaining} أوقية',
+                    '${g.remaining} MRU',
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                 ),
