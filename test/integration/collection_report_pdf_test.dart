@@ -36,6 +36,7 @@ void main() {
           'name': 'مؤسسة تجريبية',
           'district_id': district,
           'created_at': stamp,
+          'updated_at': stamp,
         });
         final member = await db.insert('members', {
           'name': 'منتسب تجريبي',
