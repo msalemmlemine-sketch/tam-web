@@ -45,7 +45,7 @@ jobs:
         run: python3 tools/configure_web.py
 
       - name: اختبار تهيئة الاتصال وعرض الواجهة
-        run: flutter test test/web_cloud_startup_test.dart
+        run: flutter test test/web_cloud_startup_test.dart test/integration/collection_report_pdf_test.dart
 
       - name: بناء الويب (release)
         # --base-href ضروري لأن GitHub Pages يخدم الموقع تحت /اسم-المستودع/

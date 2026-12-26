@@ -159,7 +159,7 @@ class _OrganizationSettingsScreenState extends State<OrganizationSettingsScreen>
                 const Divider(height: 36),
                 if (BraknaDocumentSeal.canManage) ...[
                   const Text('أختام المكتب الجهوي للبِراكنة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                  const Text('اختر الصور الأصلية الثلاثة محليًا. لا تُرفع إلى الموقع أو السحابة ولا تُحفظ بعد إغلاق الجلسة. تُستخدم فقط في تقرير جهوي سليم صادر عن المدير المخوّل.'),
+                  const Text('اختر الصور الأصلية الثلاثة محليًا. لا تُرفع إلى الموقع أو السحابة ولا تُحفظ بعد إغلاق الجلسة. تُستخدم فقط في تقرير جهوي سليم صادر عن المدير المخوّل. الأختام صور اعتماد إداري وليست توقيعاً رقمياً تشفيرياً.'),
                   for (final kind in RegionalSealKind.values)
                     ListTile(
                       leading: Icon(BraknaDocumentSeal.has(kind) ? Icons.check_circle : Icons.image_outlined),

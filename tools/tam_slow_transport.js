@@ -12,13 +12,23 @@ async function digest(bytes) {
   return Array.from(new Uint8Array(result), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function download(chunk, cache, progress) {
+async function download(chunk, cache, progress, previous) {
   const url = fullURL(chunk.path);
   const old = await cache.match(url);
   if (old) {
     const bytes = await old.arrayBuffer();
     if (await digest(bytes) === chunk.sha) return bytes;
     await cache.delete(url);
+  }
+  // Reuse only identical immutable chunks from earlier revisions.
+  for (const {rev: oldRev, cache: oldCache} of previous) {
+    const oldURL = fullURL(chunk.path.replace('tam-parts/' + rev + '/', 'tam-parts/' + oldRev + '/'));
+    const candidate = await oldCache.match(oldURL);
+    if (!candidate) continue;
+    const bytes = await candidate.arrayBuffer();
+    if (await digest(bytes) !== chunk.sha) continue;
+    await cache.put(url, new Response(bytes, {headers: {'Content-Type': 'application/octet-stream'}}));
+    return bytes;
   }
   for (let attempt = 1; attempt <= 4; attempt++) {
     const controller = new AbortController();
@@ -68,12 +78,25 @@ async function ensureController() {
   if (!registration.active && !isCurrent()) throw new Error('Service worker not active');
 }
 
+async function previousCaches(prefix) {
+  const entries = [];
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(prefix)) continue;
+    const oldRev = name.slice(prefix.length);
+    if (oldRev === rev || !/^[a-f0-9]{7,40}$/.test(oldRev)) continue;
+    entries.push({rev: oldRev, cache: await caches.open(name)});
+  }
+  return entries;
+}
+
 export async function prepareSlow(progress) {
   if (!('serviceWorker' in navigator) || !window.caches || !window.crypto?.subtle || !window.DecompressionStream) {
     throw new Error('هذا المتصفح لا يدعم وضع الاتصال الضعيف؛ جرّب Chrome حديثًا.');
   }
   const pieces = await caches.open(pieceCacheName);
   const assets = await caches.open(assetCacheName);
+  const oldPieces = await previousCaches('tam-startup-pieces-');
+  const oldAssets = await previousCaches('tam-startup-assets-');
   const total = manifest.files.reduce((count, file) => count + file.chunks.length, 0);
   let done = 0;
   for (const file of manifest.files) {
@@ -88,12 +111,29 @@ export async function prepareSlow(progress) {
       }
       await assets.delete(target);
     }
+    // In a newer release, unchanged assets (for example CanvasKit) need no download.
+    let reused = false;
+    for (const {rev: oldRev, cache: oldCache} of oldAssets) {
+      const previousTarget = fullURL(file.target.replace(rev, oldRev));
+      const candidate = await oldCache.match(previousTarget);
+      if (!candidate) continue;
+      const bytes = await candidate.arrayBuffer();
+      if (bytes.byteLength !== file.size || await digest(bytes) !== file.sha) continue;
+      await assets.put(target, new Response(bytes, {
+        headers: {'Content-Type': file.mime, 'Content-Length': String(file.size), 'Cache-Control': 'no-store'}
+      }));
+      done += file.chunks.length;
+      progress(file.label + ' محفوظ من الإصدار السابق (' + done + '/' + total + ')');
+      reused = true;
+      break;
+    }
+    if (reused) continue;
     // Reconstitute one asset at a time. Keep every verified compressed part for later retries.
     const merged = new Uint8Array(file.size);
     let offset = 0;
     for (const chunk of file.chunks) {
       progress(file.label + ' — تنزيل مجزّأ (' + done + '/' + total + ')');
-      const packed = await download(chunk, pieces, message => progress(file.label + ' (' + done + '/' + total + ') — ' + message));
+      const packed = await download(chunk, pieces, message => progress(file.label + ' (' + done + '/' + total + ') — ' + message), oldPieces);
       const raw = await inflate(packed, chunk);
       merged.set(raw, offset);
       offset += raw.byteLength;
