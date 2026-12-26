@@ -1,3 +1,4 @@
+import 'brakna_document_seal.dart';
 import 'dart:async';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -182,6 +183,7 @@ class AuthService {
   }
 
   Future<void> logout() async {
+    BraknaDocumentSeal.clear();
     if (CloudConfig.enabled && SupabaseService.session != null) {
       try {
         await SupabaseService.client.auth.signOut();

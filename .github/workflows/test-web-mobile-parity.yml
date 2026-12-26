@@ -1,7 +1,7 @@
 name: Validate TAM browser parity
 on:
   push:
-    branches: [dot/tam-web-parity-1516]
+    branches: [dot/tam-web-parity-1516, dot/tam-web-reports-1517]
   pull_request:
     branches: [main]
   workflow_dispatch: {}
@@ -25,7 +25,7 @@ jobs:
       - name: Test role gates and PDF output using synthetic records
         env:
           TAM_CARD_QR_PROOF: /tmp/tam-qr-proof
-        run: flutter test test/two_sided_card_test.dart test/web_parity_permissions_test.dart test/payment_allocation_rules_test.dart test/union_auditor_permissions_test.dart test/integration/arabic_report_pdf_layout_test.dart test/integration/report_ledger_integration_test.dart
+        run: flutter test test/two_sided_card_test.dart test/web_parity_permissions_test.dart test/payment_allocation_rules_test.dart test/union_auditor_permissions_test.dart test/integration/arabic_report_pdf_layout_test.dart test/integration/report_ledger_integration_test.dart test/collection_analysis_test.dart test/district_collection_test.dart test/web_collection_permissions_test.dart test/integration/collection_report_pdf_test.dart
       - name: Check QR decoding and exact number on rendered exports
         run: |
           sudo apt-get update -q && sudo apt-get install -y poppler-utils zbar-tools
@@ -38,7 +38,7 @@ jobs:
           if zbarimg --quiet --raw "$d/preview.png"; then exit 1; fi
           pdftotext -f 1 -l 1 "$d/camera.pdf" - | grep -F 'APM05-02-0007'
       - name: Run role and entry tests in Chrome
-        run: flutter test --platform chrome test/web_parity_permissions_test.dart
+        run: flutter test --platform chrome test/web_parity_permissions_test.dart test/web_collection_permissions_test.dart test/collection_analysis_test.dart test/district_collection_test.dart
       - name: Compile the browser release
         run: |
           flutter build web --release --base-href /tam-web/

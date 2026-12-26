@@ -1,3 +1,5 @@
+import '../../services/dues_adjustment_service.dart';
+import '../settings/dues_adjustment_screen.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/institution.dart';
@@ -153,6 +155,16 @@ class _MemberDetailScreenState extends State<MemberDetailScreen> {
                     ),
                   ),
                 ),
+                if (DuesAdjustmentService.canManage && !m.isArchived && m.id != null)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.balance_outlined),
+                    label: const Text('إعفاء من الدين الشهري'),
+                    onPressed: () async {
+                      await Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => MemberDebtAdjustmentScreen(memberId: m.id!, memberName: m.name)));
+                      if (mounted) setState(() { _changed = true; _future = _load(); });
+                    },
+                  ),
                 const SizedBox(height: 12),
                 Card(
                   child: Padding(

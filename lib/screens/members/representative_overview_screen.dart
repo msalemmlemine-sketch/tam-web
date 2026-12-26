@@ -2,6 +2,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../../services/file_delivery.dart';
+import '../../services/export_service.dart';
+import '../../services/institution_rep_service.dart';
+import '../../services/payment_analysis.dart';
 import '../../services/representative_analysis.dart';
 import '../../services/representative_overview.dart';
 import '../../services/representative_pdf.dart';
@@ -110,6 +113,38 @@ class _RepresentativeOverviewScreenState
     }
   }
 
+  Future<void> _districtPdf(RepresentativeOverview shown) async {
+    if (_exporting || shown.scope != 'district') return;
+    final now = shown.asOf.year;
+    final year = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('سنة تقرير المقاطعة'),
+        children: [
+          for (var y = now; y >= CollectionAnalysis.firstReportYear; y--)
+            SimpleDialogOption(onPressed: () => Navigator.pop(context, y), child: Text('$y')),
+        ],
+      ),
+    );
+    if (year == null || !mounted) return;
+    setState(() => _exporting = true);
+    try {
+      final scoped = await InstitutionRepService().districtCollection(year);
+      if (!mounted) return;
+      if (scoped == null || scoped.district != shown.name) {
+        _notice('تغيّر نطاق المقاطعة أو لم تعد مخولًا.');
+        return;
+      }
+      final bytes = await ExportService().buildDistrictCollectionReport(scoped);
+      if (!mounted || !InstitutionRepService.canUseSnapshot(scoped.accountId)) return;
+      await (widget.deliver ?? deliverFile)('تقرير_اشتراكات_المقاطعة_$year.pdf', bytes);
+    } catch (_) {
+      if (mounted) _notice('تعذر إعداد التقرير. تحقق من الاتصال والصلاحية.');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   void _notice(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
@@ -173,6 +208,12 @@ class _RepresentativeOverviewScreenState
                                 'دفعات ما قبل 2026 ليست ضمن هذه الحسابات.'),
                             const SizedBox(height: 8),
                             Wrap(spacing: 8, runSpacing: 6, children: [
+                              if (result.scope == 'district')
+                                FilledButton.icon(
+                                  onPressed: _exporting ? null : () => _districtPdf(result),
+                                  icon: const Icon(Icons.picture_as_pdf_outlined),
+                                  label: const Text('تقرير اشتراكات المقاطعة PDF'),
+                                ),
                               OutlinedButton.icon(
                                 onPressed: _exporting || result.members.isEmpty
                                     ? null

@@ -14,6 +14,11 @@ import 'package:pdf/widgets.dart' as pw;
 import '../core/database/app_database.dart';
 import 'file_delivery.dart';
 import 'org_logo.dart';
+import 'brakna_document_seal.dart';
+import 'institution_rep_service.dart';
+import 'payment_analysis.dart';
+import 'permission_service.dart';
+import '../models/app_role.dart';
 
 class ExportService {
   // ============================================================
@@ -938,6 +943,580 @@ class ExportService {
   // ============================================================
   // 4. تصدير CSV
   // ============================================================
+
+  /// Specialised financial report: one snapshot drives every figure and all
+  /// prose. Existing jurisdiction/role checks are reused for all three seals.
+  Future<List<pw.MemoryImage>> _collectionSeals(
+    CollectionAnalysis report,
+  ) async {
+    if (!report.sealEligible ||
+        report.accountId != SupabaseService.user?.id ||
+        PermissionService.role != AppRole.administrator)
+      return const [];
+    final db = await AppDatabase.instance.database;
+    final pending = await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM sync_outbox WHERE synced_at IS NULL',
+    );
+    if ((pending.single['n'] as int) != 0) return const [];
+    try {
+      return await BraknaDocumentSeal.loadRoster(report);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> exportCollectionReport(CollectionAnalysis report) async {
+    PermissionService.require(Permission.exportLists);
+    final bytes = await buildCollectionReport(report);
+    final name =
+        'تقرير_التحصيل_${CollectionAnalysis.day(report.from)}_${CollectionAnalysis.day(report.through)}.pdf';
+    await deliverFile(name, bytes, text: 'التقرير التحليلي للاشتراكات');
+  }
+
+  Future<Uint8List> buildCollectionReport(CollectionAnalysis report) async {
+    PermissionService.require(Permission.exportLists);
+    final actor = PermissionService.currentUser;
+    if (actor == null || !actor.isActive || actor.mustChangePassword) throw StateError('الحساب غير مخوّل.');
+    return _buildCollectionReport(
+      report,
+      authorized: () =>
+          identical(actor, PermissionService.currentUser) &&
+          actor.isActive && !actor.mustChangePassword &&
+          (!CloudConfig.enabled || actor.cloudUserId == SupabaseService.user?.id) &&
+          PermissionService.can(Permission.exportLists),
+    );
+  }
+
+  /// The district representative receives a fresh snapshot via the existing
+  /// scoped RPC. No permission is added to export general reports or seals.
+  Future<Uint8List> buildDistrictCollectionReport(
+    DistrictCollectionReport shown,
+  ) async {
+    if (!InstitutionRepService.canUseSnapshot(shown.accountId))
+      throw StateError('الصلاحية غير متاحة.');
+    final fresh = await InstitutionRepService().districtCollection(
+      shown.analysis.year,
+    );
+    if (fresh == null ||
+        fresh.accountId != shown.accountId ||
+        fresh.district != shown.district) {
+      throw StateError('تغيّر نطاق المقاطعة.');
+    }
+    return _buildCollectionReport(
+      fresh.analysis,
+      districtScope: fresh.district,
+      authorized: () => InstitutionRepService.canUseSnapshot(fresh.accountId),
+    );
+  }
+
+  Future<Uint8List> _buildCollectionReport(
+    CollectionAnalysis report, {
+    String? districtScope,
+    required bool Function() authorized,
+  }) async {
+    if (!authorized()) throw StateError('الصلاحية غير متاحة.');
+    final doc = pw.Document();
+    final regular = await _tryLoadFont('assets/fonts/arabic_regular.ttf');
+    final bold = await _tryLoadFont('assets/fonts/arabic_bold.ttf') ?? regular;
+    if (regular == null || bold == null)
+      throw StateError('الخط العربي غير متاح.');
+    final org = districtScope == null
+        ? await _loadOrganizationInfo()
+        : const _OrganizationInfo(
+            name: "تحالف أساتذة موريتانيا",
+            shortName: "APM",
+          );
+    final logo = await _loadLogo();
+    final names = [org.regionalCaptain, org.organizationSecretary, org.financeSecretary];
+    final seals = districtScope == null && names.every((n) => n != null && n.trim().isNotEmpty)
+        ? await _collectionSeals(report)
+        : <pw.MemoryImage>[];
+    final stamped = seals.length == 3;
+    if (!authorized()) throw StateError('تغيّرت صلاحية التصدير.');
+    final state = districtScope != null
+        ? 'تقرير المقاطعة - للاطلاع الإداري المحلي، غير مختوم'
+        : stamped
+        ? 'نسخة مختومة بالأختام الإدارية الثلاثة'
+        : 'مسودة للمراجعة — غير مختومة';
+    final t = report.total;
+    final showPriorDebt = t.priorDebt != 0;
+    final headerTitle = districtScope == null
+        ? 'التقرير المالي التحليلي | اشتراكات ${report.year}'
+        : 'تقرير اشتراكات مقاطعة $districtScope | ${report.year}';
+    // Absolute sides inside a fixed-height header keep the issue date on
+    // the physical left and the identity on the right on every PDF page.
+    pw.Widget reportHeader() => pw.Container(
+      margin: const pw.EdgeInsets.only(bottom: 10),
+      child: pw.Column(
+        children: [
+          pw.SizedBox(
+            height: 43,
+            child: pw.Stack(
+              children: [
+                pw.Positioned(
+                  left: 0,
+                  top: 4,
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'تاريخ الإصدار (UTC)',
+                        textDirection: pw.TextDirection.rtl,
+                        style: pw.TextStyle(
+                          font: regular,
+                          fontSize: 8,
+                          color: PdfColors.grey700,
+                        ),
+                      ),
+                      pw.SizedBox(height: 3),
+                      pw.Text(
+                        _formatDateTime(report.capturedAt.toUtc()),
+                        textDirection: pw.TextDirection.ltr,
+                        style: pw.TextStyle(
+                          font: regular,
+                          fontSize: 9,
+                          color: PdfColors.grey800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                pw.Positioned(
+                  right: 0,
+                  top: 0,
+                  child: pw.Row(
+                    mainAxisSize: pw.MainAxisSize.min,
+                    children: [
+                      if (logo != null)
+                        pw.SizedBox(
+                          width: 37,
+                          height: 37,
+                          child: pw.Image(logo),
+                        ),
+                      pw.SizedBox(width: 7),
+                      pw.Column(
+                        crossAxisAlignment: pw.CrossAxisAlignment.end,
+                        children: [
+                          pw.Text(
+                            '${org.name.startsWith("نقابة") ? org.name : "نقابة ${org.name}"} (${org.shortName})',
+                            textDirection: pw.TextDirection.rtl,
+                            style: pw.TextStyle(
+                              font: bold,
+                              fontSize: 11,
+                              color: primaryColor,
+                            ),
+                          ),
+                          if (stamped)
+                            pw.Text(
+                              'المكتب الجهوي - ولاية لبراكنة',
+                              textDirection: pw.TextDirection.rtl,
+                              style: pw.TextStyle(
+                                font: regular,
+                                fontSize: 8.5,
+                                color: PdfColors.grey700,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          pw.Container(
+            width: double.infinity,
+            padding: const pw.EdgeInsets.symmetric(vertical: 7, horizontal: 10),
+            decoration: const pw.BoxDecoration(
+              color: primaryColor,
+              borderRadius: pw.BorderRadius.all(pw.Radius.circular(4)),
+            ),
+            child: pw.Text(
+              headerTitle,
+              textDirection: pw.TextDirection.rtl,
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(
+                font: bold,
+                fontSize: 11.5,
+                color: PdfColors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    pw.Widget heading(String title) => pw.Container(
+      margin: const pw.EdgeInsets.only(top: 12, bottom: 5),
+      padding: const pw.EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      width: double.infinity,
+      decoration: const pw.BoxDecoration(color: tableHeaderColor),
+      child: pw.Text(
+        title,
+        textDirection: pw.TextDirection.rtl,
+        style: pw.TextStyle(font: bold, fontSize: 11, color: primaryColor),
+      ),
+    );
+    pw.Widget paragraph(String text, {double size = 10}) => pw.Padding(
+      padding: const pw.EdgeInsets.only(bottom: 5),
+      child: pw.Text(
+        text,
+        textDirection: pw.TextDirection.rtl,
+        textAlign: pw.TextAlign.right,
+        style: pw.TextStyle(font: regular, fontSize: size, lineSpacing: 2),
+      ),
+    );
+    pw.Widget summaryCard(String label, String value) => pw.Expanded(
+      child: pw.Container(
+        margin: const pw.EdgeInsets.symmetric(horizontal: 3),
+        height: 68,
+        padding: const pw.EdgeInsets.all(8),
+        decoration: pw.BoxDecoration(
+          color: alternateRowColor,
+          border: pw.Border.all(color: borderColor, width: 0.7),
+          borderRadius: const pw.BorderRadius.all(pw.Radius.circular(5)),
+        ),
+        child: pw.Column(
+          mainAxisAlignment: pw.MainAxisAlignment.center,
+          children: [
+            pw.Text(
+              value,
+              textDirection: pw.TextDirection.ltr,
+              style: pw.TextStyle(
+                font: bold,
+                fontSize: 17,
+                color: primaryColor,
+              ),
+            ),
+            pw.SizedBox(height: 4),
+            pw.Text(
+              label,
+              textDirection: pw.TextDirection.rtl,
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(font: regular, fontSize: 9),
+            ),
+          ],
+        ),
+      ),
+    );
+    pw.Widget table(List<String> headers, List<List<String>> data) {
+      // PDF table columns are physical left-to-right. Reverse entire cells
+      // so the entity label is on the right, not the number columns.
+      final labelColumn = headers.length - 1;
+      if (data.any((row) => row.length != headers.length))
+        throw StateError('عدد أعمدة التقرير غير مطابق.');
+
+      return pw.TableHelper.fromTextArray(
+        headers: headers.reversed.toList(),
+        data: data.map((r) => r.reversed.toList()).toList(),
+        columnWidths: {
+          for (var i = 0; i < headers.length; i++)
+            i: pw.FlexColumnWidth(
+              i == labelColumn ? (headers.length > 5 ? 2.5 : 1.4) : 1,
+            ),
+        },
+        headerAlignment: pw.Alignment.center,
+        headerAlignments: {labelColumn: pw.Alignment.centerRight},
+        cellAlignments: {labelColumn: pw.Alignment.centerRight},
+        cellAlignment: pw.Alignment.center,
+        headerDirection: pw.TextDirection.rtl,
+        tableDirection: pw.TextDirection.rtl,
+        border: pw.TableBorder.all(color: borderColor, width: .5),
+        headerDecoration: const pw.BoxDecoration(color: tableHeaderColor),
+        oddRowDecoration: const pw.BoxDecoration(color: alternateRowColor),
+        headerStyle: pw.TextStyle(font: bold, fontSize: 9, color: primaryColor),
+        cellStyle: pw.TextStyle(font: regular, fontSize: 9),
+        cellHeight: 20,
+        headerHeight: 25,
+      );
+    }
+
+    final statsHeaders = [
+      'المؤسسة / المقاطعة',
+      'ذوو الاستحقاق',
+      'المستحق',
+      'المسوّى',
+      if (showPriorDebt) 'متبقي السنة' else 'الرصيد المتبقي',
+      if (showPriorDebt) 'ديون منذ 2026',
+      'التسوية',
+      'اشتراكات الفترة',
+      'عدد عمليات الاشتراك',
+    ];
+    List<String> stat(CollectionGroup g) => [
+      g.label,
+      '${g.eligible}',
+      '${g.due}',
+      '${g.settled}',
+      '${g.remaining}',
+      if (showPriorDebt) '${g.cumulativeDebt}',
+      CollectionAnalysis.rate(g.collectionRate),
+      '${g.subscription}',
+      '${g.receipts}',
+    ];
+    final ranked = report.ranked;
+    final noDue = report.institutions.where((g) => g.due == 0).toList();
+    doc.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.symmetric(horizontal: 32, vertical: 27),
+        maxPages: 150,
+        textDirection: pw.TextDirection.rtl,
+        theme: pw.ThemeData.withFont(base: regular, bold: bold),
+        header: (_) => reportHeader(),
+        footer: (ctx) => pw.Container(
+          padding: const pw.EdgeInsets.only(top: 4),
+          decoration: const pw.BoxDecoration(
+            border: pw.Border(top: pw.BorderSide(color: borderColor)),
+          ),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Text(
+                state,
+                textDirection: pw.TextDirection.rtl,
+                style: pw.TextStyle(font: regular, fontSize: 8),
+              ),
+              pw.Text(
+                'صفحة ${ctx.pageNumber} من ${ctx.pagesCount}',
+                textDirection: pw.TextDirection.rtl,
+                style: pw.TextStyle(font: regular, fontSize: 8),
+              ),
+            ],
+          ),
+        ),
+        build: (_) => [
+          paragraph(
+            'الفترة: ${report.period}  |  جميع المبالغ بالأوقية  |  $state',
+          ),
+          paragraph(
+            'المصدر: ${report.source}  |  العمليات المحلية المعلقة: ${report.pending}',
+            size: 9,
+          ),
+          pw.Row(
+            children: [
+              summaryCard(
+                'الاشتراكات المقبوضة خلال الفترة',
+                '${t.subscription}',
+              ),
+              summaryCard('المستحق التراكمي', '${t.due}'),
+              summaryCard('المسوّى التراكمي', '${t.settled}'),
+              summaryCard(
+                showPriorDebt ? 'متبقي السنة' : 'الرصيد المتبقي منذ 2026',
+                '${t.remaining}',
+              ),
+              if (showPriorDebt)
+                summaryCard('ديون منذ 2026', '${t.cumulativeDebt}'),
+              summaryCard(
+                'نسبة التسوية',
+                CollectionAnalysis.rate(t.collectionRate),
+              ),
+            ],
+          ),
+          heading('1. الملخص التنفيذي والتحليل الإحصائي'),
+          ...report.findings.map((line) => paragraph(line)),
+          pw.NewPage(
+            freeSpace: (100 + 24 * (report.districts.length + 1))
+                .clamp(104, 415)
+                .toDouble(),
+          ),
+          heading('2. توزيع التحصيل حسب المقاطعات'),
+          table(statsHeaders, [
+            ...report.districts.map(stat),
+            if (report.districts.length > 1) stat(t),
+          ]),
+          pw.NewPage(
+            freeSpace: (100 + 24 * (ranked.take(10).length))
+                .clamp(104, 415)
+                .toDouble(),
+          ),
+          heading('3. المؤسسات الأعلى التزاماً بحسب نسبة التسوية'),
+          if (ranked.isEmpty)
+            paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
+          else
+            table(statsHeaders, ranked.take(10).map(stat).toList()),
+          pw.NewPage(
+            freeSpace: (100 + 24 * (ranked.take(10).length))
+                .clamp(104, 415)
+                .toDouble(),
+          ),
+          heading('4. المؤسسات الأدنى في نسبة التسوية'),
+          if (ranked.isEmpty)
+            paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
+          else
+            table(statsHeaders, ranked.reversed.take(10).map(stat).toList()),
+          pw.NewPage(
+            freeSpace: (100 + 24 * (report.leastCash.take(10).length))
+                .clamp(104, 415)
+                .toDouble(),
+          ),
+          heading('5. المؤسسات الأقل دفعاً خلال الفترة'),
+          if (ranked.isEmpty)
+            paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
+          else
+            table(statsHeaders, report.leastCash.take(10).map(stat).toList()),
+          pw.NewPage(
+            freeSpace: (100 + 24 * (report.debtPriority.take(10).length))
+                .clamp(104, 415)
+                .toDouble(),
+          ),
+          heading('6. أولويات المتابعة حسب الديون المتراكمة منذ 2026'),
+          if (report.debtPriority.isEmpty)
+            paragraph('لا توجد مؤسسة ذات متأخرات مسجلة.')
+          else
+            table(
+              statsHeaders,
+              report.debtPriority.take(10).map(stat).toList(),
+            ),
+          pw.NewPage(
+            freeSpace: (100 + 24 * (report.institutions.take(3).length + 1))
+                .clamp(104, 415)
+                .toDouble(),
+          ),
+          heading('7. الكشف الكامل للمؤسسات'),
+          table(statsHeaders, [
+            ...ranked.map(stat),
+            ...report.institutions
+                .where((g) => g.due > 0 && !g.known)
+                .map(stat),
+            ...noDue.map(stat),
+            stat(t),
+          ]),
+          pw.NewPage(
+            freeSpace: (100 + 24 * (report.months.length + 1))
+                .clamp(104, 415)
+                .toDouble(),
+          ),
+          heading('8. التوزيع الشهري للاشتراكات'),
+          table(
+            [
+              'الشهر',
+              'العمليات',
+              'اشتراكات مقبوضة',
+              'مستحق الشهر',
+              'مسوّى حتى نهاية التقرير',
+              'متبقي الشهر',
+              'تاريخ غير مثبت',
+            ],
+            [
+              ...report.months.map(
+                (g) => [
+                  g.name,
+                  '${g.receipts}',
+                  '${g.subscription}',
+                  '${g.due}',
+                  '${g.settled}',
+                  '${g.remaining}',
+                  '${g.undated}',
+                ],
+              ),
+              [
+                'الإجمالي',
+                '${t.receipts}',
+                '${t.subscription}',
+                '${report.months.fold<int>(0, (s, g) => s + g.due)}',
+                '${report.months.fold<int>(0, (s, g) => s + g.settled)}',
+                '${report.months.fold<int>(0, (s, g) => s + g.remaining)}',
+                '${t.undated}',
+              ],
+            ],
+          ),
+          pw.NewPage(
+            freeSpace: (100 + 24 * (report.debtYears.take(10).length + 1))
+                .clamp(104, 415)
+                .toDouble(),
+          ),
+          heading('9. الديون حسب سنة الاستحقاق منذ 2026'),
+          table(
+            [
+              'السنة',
+              'المستحق',
+              'المسوّى حتى تاريخ التقرير',
+              'الديون المتبقية',
+            ],
+            [
+              ...report.debtYears.map(
+                (g) => [g.name, '${g.due}', '${g.settled}', '${g.remaining}'],
+              ),
+              if (report.debtYears.length > 1)
+                [
+                  'الإجمالي',
+                  '${t.cumulativeDue}',
+                  '${t.cumulativeSettled}',
+                  '${t.cumulativeDebt}',
+                ],
+            ],
+          ),
+          pw.NewPage(freeSpace: 180),
+          heading('10. توصيات المتابعة'),
+          ...report.recommendations.asMap().entries.map(
+            (e) => paragraph('${e.key + 1}. ${e.value}'),
+          ),
+          pw.NewPage(freeSpace: 190),
+          heading('11. المنهجية وحدود الاستدلال'),
+          paragraph(report.methodology, size: 9),
+          paragraph(
+            districtScope != null
+                ? 'الأرقام من كشف المقاطعة المقيد بصلاحية الحساب على الخادم؛ لا تشمل المؤسسات التي لا يظهر لها منتسب في الكشف أو الدفعات غير المرتبطة.'
+                : 'البيانات السحابية تُقرأ عبر صفحات متتابعة ولا تمثل لقطة خادم ذرية؛ يعكس التقرير السجلات المرئية للحساب وقت القراءة.',
+            size: 9,
+          ),
+          pw.NewPage(freeSpace: 180),
+          heading('12. الاعتماد الإداري'),
+          if (districtScope != null) ...[
+            paragraph(
+              'صادر ضمن نطاق المقاطعة المصرّح به. لا يحمل أختام المكتب الجهوي، ولا يتضمن بيانات فردية.',
+            ),
+          ] else if (stamped) ...[
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceEvenly,
+              children: [
+                for (var i = 0; i < seals.length; i++)
+                  pw.Column(
+                    mainAxisAlignment: pw.MainAxisAlignment.center,
+                    children: [
+                      pw.Image(
+                        seals[i],
+                        width: 36 * PdfPageFormat.mm,
+                        height: 36 * PdfPageFormat.mm,
+                        fit: pw.BoxFit.contain,
+                      ),
+                      pw.SizedBox(height: 7),
+                      pw.Text(
+                        ['المنسق الجهوي', 'أمين التنظيم', 'أمين المالية'][i],
+                        textDirection: pw.TextDirection.rtl,
+                        style: pw.TextStyle(
+                          font: bold,
+                          fontSize: 11,
+                          color: primaryColor,
+                        ),
+                      ),
+                      pw.SizedBox(height: 3),
+                      pw.Text(
+                        names[i]!,
+                        textDirection: pw.TextDirection.rtl,
+                        style: pw.TextStyle(font: regular, fontSize: 10),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+            pw.SizedBox(height: 18),
+            paragraph(
+              'الأختام صور إدارية اختارها المدير لهذه الجلسة، وليست توقيعاً رقمياً تشفيرياً مستقلاً.',
+              size: 9,
+            ),
+          ] else ...[
+            paragraph(
+              'لم تتحقق جميع شروط وضع الأختام الثلاثة (الصلاحية، النطاق الجهوي، اكتمال البيانات والمزامنة، وتفعيل الأختام). هذه النسخة غير معتمدة.',
+            ),
+            _buildSignatures(organization: org, regular: regular, bold: bold),
+          ],
+        ],
+      ),
+    );
+    if (!authorized()) throw StateError('تغيّرت صلاحية التصدير.');
+    return doc.save();
+  }
+
 
   Future<void> exportCsv({
     required String fileName,

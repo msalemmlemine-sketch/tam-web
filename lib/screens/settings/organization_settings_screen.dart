@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 import '../../core/database/app_database.dart';
 import '../../services/org_logo.dart';
+import '../../services/brakna_document_seal.dart';
+import '../../services/dues_adjustment_service.dart';
+import 'dues_adjustment_screen.dart';
 
 class OrganizationSettingsScreen extends StatefulWidget {
   const OrganizationSettingsScreen({super.key});
@@ -103,6 +106,23 @@ class _OrganizationSettingsScreenState extends State<OrganizationSettingsScreen>
     if (mounted) setState(() => _logo = null);
   }
 
+  Future<void> _pickSeal(RegionalSealKind kind) async {
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.custom,
+          allowedExtensions: ['png', 'jpg', 'jpeg']);
+      if (files.isEmpty || !mounted) return;
+      final file = files.single;
+      if (file.size > BraknaDocumentSeal.maxBytes) {
+        throw StateError('تجاوزت الصورة الحجم المسموح.');
+      }
+      await BraknaDocumentSeal.set(kind, await file.readAsBytes());
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تعذر اعتماد الصورة. اختر PNG/JPEG صالحًا، لا يتجاوز 2 ميغابايت، من حساب المدير.')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final has = _logo != null;
@@ -136,6 +156,28 @@ class _OrganizationSettingsScreenState extends State<OrganizationSettingsScreen>
                     label: const Text('حذف الشعار'),
                   ),
                 const Divider(height: 36),
+                if (BraknaDocumentSeal.canManage) ...[
+                  const Text('أختام المكتب الجهوي للبِراكنة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                  const Text('اختر الصور الأصلية الثلاثة محليًا. لا تُرفع إلى الموقع أو السحابة ولا تُحفظ بعد إغلاق الجلسة. تُستخدم فقط في تقرير جهوي سليم صادر عن المدير المخوّل.'),
+                  for (final kind in RegionalSealKind.values)
+                    ListTile(
+                      leading: Icon(BraknaDocumentSeal.has(kind) ? Icons.check_circle : Icons.image_outlined),
+                      title: Text(kind.label),
+                      subtitle: Text(BraknaDocumentSeal.has(kind) ? 'صورة مختارة لهذه الجلسة' : 'لم تُختر صورة'),
+                      onTap: () => _pickSeal(kind),
+                    ),
+                  OutlinedButton.icon(onPressed: () => setState(BraknaDocumentSeal.clear),
+                    icon: const Icon(Icons.delete_outline), label: const Text('إزالة صور الأختام من الجلسة')),
+                  const Divider(height: 36),
+                ],
+                if (DuesAdjustmentService.canManage)
+                  ListTile(
+                    leading: const Icon(Icons.price_change_outlined),
+                    title: const Text('تغيير مبلغ الاشتراك الشهري المستقبلي'),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const MonthlyRateScreen()),
+                    ),
+                  ),
                 const Text('أسماء الموقّعين في التقارير واللوائح', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 const SizedBox(height: 4),
                 const Text('تُستخدم هذه الأسماء في توقيعات كل التقارير الصادرة من التطبيق.', style: TextStyle(fontSize: 12, color: Colors.grey)),
