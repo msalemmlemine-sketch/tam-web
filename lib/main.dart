@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -25,12 +27,6 @@ Future<void> main() async {
         ),
       );
 
-  try {
-    await CloudService.initialize();
-  } catch (_) {
-    // بلا إنترنت عند الإقلاع: لا نمنع فتح التطبيق بسبب فشل تهيئة
-    // Supabase؛ AuthGate وAuthService يتعاملان مع غياب الاتصال لاحقًا.
-  }
   runApp(const TamApp());
 }
 
@@ -56,7 +52,85 @@ class TamApp extends StatelessWidget {
         textDirection: TextDirection.rtl,
         child: child ?? const SizedBox.shrink(),
       ),
-      home: const AuthGate(),
+      home: const CloudStartupGate(child: AuthGate()),
     );
   }
+}
+
+// Paint Flutter immediately, then initialize the cloud before allowing AuthGate.
+// A delayed or failed initialization never grants an offline bypass.
+class CloudStartupGate extends StatefulWidget {
+  const CloudStartupGate({
+    super.key,
+    required this.child,
+    this.initialize = CloudService.initialize,
+  });
+  final Widget child;
+  final Future<void> Function() initialize;
+  @override
+  State<CloudStartupGate> createState() => _CloudStartupGateState();
+}
+
+class _CloudStartupGateState extends State<CloudStartupGate> {
+  late Future<void> _init;
+  Timer? _timer;
+  bool _slow = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  void _start() {
+    _timer?.cancel();
+    _slow = false;
+    _init = Future<void>.delayed(Duration.zero, widget.initialize);
+    _timer = Timer(const Duration(seconds: 25), () {
+      if (mounted) setState(() => _slow = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<void>(
+    future: _init,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.done) _timer?.cancel();
+      if (snapshot.connectionState == ConnectionState.done && !snapshot.hasError) {
+        return widget.child;
+      }
+      final failed = snapshot.hasError;
+      return Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              if (!failed) const CircularProgressIndicator(),
+              const SizedBox(height: 20),
+              Text(
+                failed ? 'تعذّر تهيئة الاتصال الآمن بخادم تام.'
+                    : 'تم تشغيل الواجهة. جارٍ تهيئة الاتصال بخادم تام…',
+                textAlign: TextAlign.center,
+              ),
+              if (_slow && !failed) const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Text('الاتصال يستغرق وقتًا أطول من المعتاد. تحقّق من الشبكة. يمكنك تحديث الصفحة لإعادة المحاولة.',
+                  textAlign: TextAlign.center),
+              ),
+              if (failed) Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: FilledButton(onPressed: () => setState(_start), child: const Text('إعادة المحاولة')),
+              ),
+            ]),
+          ),
+        ),
+      );
+    },
+  );
 }

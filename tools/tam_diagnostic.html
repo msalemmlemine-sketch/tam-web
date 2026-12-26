@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>فحص تشغيل تام ويب</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef6f3;color:#153b34;font:16px/1.7 system-ui,sans-serif;padding:24px}
+main{max-width:640px;margin:auto;background:white;border-radius:18px;padding:22px;box-shadow:0 4px 22px #153b3414}
+h1{font-size:24px;margin:0 0 12px}li{padding:8px 0;border-bottom:1px solid #dce9e4}button,a{font:inherit}button{padding:12px 16px;background:#0D5344;color:white;border:none;border-radius:10px;cursor:pointer}button:disabled{opacity:.6}a{color:#0D5344}small{display:block;color:#41665d}output{font-weight:700}.ok{color:#08604b}.bad{color:#ad2828}
+@media(prefers-color-scheme:dark){body{background:#102b26;color:#e8f7f1}main{background:#183e36}li{border-color:#315b50}small,a{color:#b0ddd0}.ok{color:#8fe0b8}.bad{color:#ffb0aa}}
+</style>
+</head>
+<body><main>
+<h1>فحص تشغيل تام ويب</h1>
+<p>هذا اختبار تقني فقط لأسباب توقف التحميل. لا يطلب تسجيل الدخول ولا يرسل معلومات عن حسابك أو بيانات النقابة.</p>
+<ul id="pre"><li>JavaScript: <output id="js">لا يعمل</output></li><li>WebAssembly: <output id="wasm">—</output></li><li>WebGL: <output id="gl">—</output></li><li>نسخة المتصفح: <output id="ua">—</output></li></ul>
+<button id="start">ابدأ فحص تنزيل الملفات</button>
+<small>يستهلك الفحص نحو 5–8 ميغابايت، وقد يستغرق عدة دقائق. لا تعِد تحميل هذه الصفحة أثناء الفحص.</small>
+<ul id="results"></ul>
+<p id="done" role="status"></p>
+<p><a href="./?compat=1">جرّب تشغيل تام بالمحرك المتوافق</a> · <a href="./">العودة إلى تام</a></p>
+<noscript>فعّل JavaScript في المتصفح.</noscript>
+</main>
+<script>
+(function(){
+  const by=id=>document.getElementById(id);
+  const result=(id,txt,ok)=>{const el=by(id);el.textContent=txt;el.className=ok?'ok':'bad'};
+  result('js','يعمل',true);
+  let wasm=false;
+  try { wasm=typeof WebAssembly!=='undefined' && WebAssembly.validate(Uint8Array.of(0,97,115,109,1,0,0,0)); } catch(_){}
+  result('wasm',wasm?'مدعوم':'غير مدعوم',wasm);
+  let gl=0;try{const c=document.createElement('canvas');const cx=c.getContext('webgl2'); if(cx){gl=2;cx.getExtension('WEBGL_lose_context')?.loseContext();}else{const c1=document.createElement('canvas').getContext('webgl');if(c1){gl=1;c1.getExtension('WEBGL_lose_context')?.loseContext();}}}catch(_){}
+  result('gl',gl?'مدعوم ('+gl+')':'غير مدعوم',!!gl);
+  const match=navigator.userAgent.match(/(Chrome|Firefox|Version|SamsungBrowser)\/([\d.]+)/);
+  by('ua').textContent=match?match[1]+' '+match[2]:'غير محددة';
+  async function examine(label,path,compile){
+    const li=document.createElement('li'), strong=document.createElement('strong'), out=document.createElement('output');
+    strong.textContent=label+' — ';li.append(strong,out);by('results').append(li);
+    const start=performance.now(), ctrl=new AbortController();
+    const timer=setTimeout(()=>ctrl.abort(),90000);
+    const chunks=[];let bytes=0;
+    try{
+      out.textContent='جارٍ الاتصال…';
+      const res=await fetch(path,{signal:ctrl.signal,credentials:'omit',cache:'default'});
+      if(!res.ok)throw new Error('HTTP '+res.status);
+      const reader=res.body?.getReader();
+      if(reader){for(;;){const v=await reader.read();if(v.done)break;bytes+=v.value.length;if(compile)chunks.push(v.value);out.textContent=(bytes/1048576).toFixed(2)+' MB — '+Math.round((performance.now()-start)/1000)+' ث';}}
+      else {const arr=new Uint8Array(await res.arrayBuffer());bytes=arr.length;if(compile)chunks.push(arr);}
+      const seconds=((performance.now()-start)/1000).toFixed(1);
+      if(compile&&wasm){out.textContent='اكتمل التنزيل، جارٍ فحص WebAssembly…';let joined=new Uint8Array(bytes),offset=0;for(const chunk of chunks){joined.set(chunk,offset);offset+=chunk.length;}await WebAssembly.compile(joined);}
+      out.textContent='نجح — '+seconds+' ث — '+(bytes/1048576).toFixed(2)+' MB (بعد فك الضغط)';out.className='ok';
+    }catch(e){out.textContent=(e.name==='AbortError'?'توقف بعد 90 ثانية':e.message||'خطأ في التحميل')+' — '+(bytes/1048576).toFixed(2)+' MB';out.className='bad';}
+    finally{clearTimeout(timer);}
+  }
+  by('start').addEventListener('click',async()=>{
+    by('start').disabled=true;by('results').replaceChildren();by('done').textContent='الفحص جارٍ…';
+    await examine('ملف التطبيق','main.dart.js',false);
+    // Chromium variant is the smaller WebGL2 engine used on compatible Android Chrome.
+    await examine('محرّك العرض','canvaskit/chromium/canvaskit.wasm',true);
+    await examine('قاعدة البيانات المحلية (المحرّك فقط)','sqlite3.wasm',true);
+    by('done').textContent='انتهى الفحص. أرسل صورة النتائج، دون إظهار أي بيانات حساب.';
+    by('start').disabled=false;
+  });
+})();
+</script>
+</body>
+</html>

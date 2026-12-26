@@ -28,7 +28,10 @@ splash = """
     #tam-startup strong { display: block; font-size: 24px; margin-bottom: 12px; }
     #tam-start-retry { border: 0; border-radius: 10px; padding: 12px 24px;
       color: white; background: #0d5344; font: inherit; margin-top: 12px; }
-    #tam-start-retry[hidden] { display: none; }
+    #tam-start-retry[hidden], #tam-start-help[hidden] { display: none; }
+    #tam-start-help { margin: 14px auto; display: grid; gap: 12px; }
+    #tam-start-help a { color: inherit; text-underline-offset: 4px; }
+    #tam-startup p { max-width: 30rem; line-height: 1.7; }
     @media (prefers-color-scheme: dark) {
       #tam-startup { background: #12342e; color: #e2f5ed; }
     }
@@ -38,17 +41,23 @@ splash = """
       <strong>تام — سجل المنتسبين</strong>
       <p id="tam-start-status">جارٍ تحميل التطبيق…</p>
       <button id="tam-start-retry" hidden onclick="location.reload()">إعادة المحاولة</button>
+      <div id="tam-start-help" hidden>
+        <a href="?compat=1">تشغيل بمحرك العرض المتوافق</a>
+        <a href="diagnostic.html">فحص الاتصال وتوافق الهاتف</a>
+      </div>
       <noscript>يجب تفعيل JavaScript لتشغيل التطبيق.</noscript>
     </div>
   </div>
 """
 s = s.replace("<body>", "<body>" + splash, 1)
+s = s.replace("</head>", '  <link rel="preload" href="main.dart.js" as="script">\n</head>', 1)
 # Distinguish newly deployed entry points without clearing browser databases or sessions.
 revision = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
 s = s.replace('src="flutter_bootstrap.js"', f'src="flutter_bootstrap.js?v={revision}"')
 # Handle a failed bootstrap download before its own error handlers can run.
 s = s.replace('async></script>', """async onerror="document.getElementById('tam-start-status').textContent='تعذّر تنزيل التطبيق. تحقق من الاتصال بالإنترنت.'; document.getElementById('tam-start-retry').hidden=false"></script>""", 1)
 shutil.copyfile(pathlib.Path(__file__).with_name("flutter_bootstrap.js"), "web/flutter_bootstrap.js")
+shutil.copyfile(pathlib.Path(__file__).with_name("tam_diagnostic.html"), "web/diagnostic.html")
 idx.write_text(s, encoding="utf-8")
 
 mf = pathlib.Path("web/manifest.json")
