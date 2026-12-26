@@ -17,6 +17,7 @@ import 'org_logo.dart';
 import 'brakna_document_seal.dart';
 import 'institution_rep_service.dart';
 import 'payment_analysis.dart';
+import 'overdue_grouping.dart';
 import 'permission_service.dart';
 import '../models/app_role.dart';
 
@@ -813,6 +814,77 @@ class ExportService {
     await deliverFile(fileName, bytes, text: title);
   }
 
+  List<ReportTableSection> overdueSections(GroupedOverdueReport report) {
+    final output = <ReportTableSection>[
+      ReportTableSection(
+        title: 'ملخص المتأخرات حسب المقاطعات',
+        note: 'الأرصدة حتى ${report.date}؛ المبالغ بالأوقية الجديدة (MRU). يشمل الكشف المنتسبين ذوي الرصيد المتبقي فقط، بحسب الدفتر المتاح وقت إعداد التقرير.',
+        headers: const ['المقاطعة','المؤسسات','المتأخرون','المستحق','المسوّى','المتبقي'],
+        rows: [
+          for(final d in report.districts)
+            [d.name,'${d.institutions.length}','${d.totals.count}',
+              d.totals.due.toStringAsFixed(0),d.totals.settled.toStringAsFixed(0),d.totals.remaining.toStringAsFixed(0)],
+        ],
+        totalsRow: ['الإجمالي العام','${report.institutions.length}','${report.totals.count}',
+          report.totals.due.toStringAsFixed(0),report.totals.settled.toStringAsFixed(0),report.totals.remaining.toStringAsFixed(0)],
+      ),
+    ];
+    for(final district in report.districts) {
+      for(final institution in district.institutions) {
+        output.add(ReportTableSection(
+          title: 'المؤسسة: ${institution.name}',
+          note: 'المقاطعة: ${district.name} | المتأخرون: ${institution.totals.count} | المتبقي: ${institution.totals.remaining.toStringAsFixed(0)} MRU',
+          headers: ['اسم المنتسب - ${institution.name}', 'المستحق','المسوّى','المتبقي','المقبوض','غير المخصص'],
+          rows: [
+            for(final r in institution.rows) [r.member.name,...GroupedOverdueReport.memberNumbers(r)],
+          ],
+          totalsRow: ['إجمالي المؤسسة',...institution.totals.numbers],
+        ));
+      }
+      output.add(ReportTableSection(
+        title:'إجمالي المقاطعة: ${district.name}',
+        note:'${district.totals.count} منتسبًا في ${district.institutions.length} مؤسسة',
+        headers: const ['المجموع','المستحق','المسوّى','المتبقي','المقبوض','غير المخصص'],
+        rows: [],
+        totalsRow: ['إجمالي المقاطعة',...district.totals.numbers],
+      ));
+    }
+    output.add(ReportTableSection(
+      title:'الإجمالي العام لكشف المتأخرات',
+      note:'${report.totals.count} منتسبًا في ${report.institutions.length} مؤسسة و${report.districts.length} مقاطعة',
+      headers:const ['المجموع','المستحق','المسوّى','المتبقي','المقبوض','غير المخصص'],
+      rows:[],
+      totalsRow:['الإجمالي العام',...report.totals.numbers],
+    ));
+    return output;
+  }
+
+  Future<Uint8List> buildGroupedOverduePdf(GroupedOverdueReport report, {
+    Future<String?> Function()? loadCollectionPhone,
+  }) async {
+    PermissionService.require(Permission.viewReports);
+    PermissionService.require(Permission.exportLists);
+    final actor=PermissionService.currentUser;
+    final account=SupabaseService.user?.id;
+    bool authorized()=>actor!=null && actor.isActive && !actor.mustChangePassword &&
+      identical(actor,PermissionService.currentUser) && account==SupabaseService.user?.id &&
+      PermissionService.can(Permission.viewReports) && PermissionService.can(Permission.exportLists);
+    if (!authorized()) throw StateError('الحساب غير مخوّل.');
+    final bytes=await buildPdfTable(
+      title:'تقرير المتأخرات حسب المؤسسات حتى ${report.date}',
+      headers:const ['الاسم'],rows:const [],
+      includeCollectionHeader:true,groupedSections:overdueSections(report),
+      loadCollectionPhone:loadCollectionPhone,
+    );
+    if (!authorized()) throw StateError('تغيّرت صلاحية التصدير.');
+    return bytes;
+  }
+
+  Future<void> exportGroupedOverduePdf(GroupedOverdueReport report) async {
+    final bytes=await buildGroupedOverduePdf(report);
+    await deliverFile('تقرير_المتأخرات_${report.date}.pdf',bytes,text:'تقرير المتأخرات حسب المؤسسات');
+  }
+
   Future<Uint8List> buildPdfTable({
     required String title,
     required List<String> headers,
@@ -821,6 +893,7 @@ class ExportService {
     int rightmostColumn = 0,
     bool includeCollectionHeader = false,
     Future<String?> Function()? loadCollectionPhone,
+    List<ReportTableSection> groupedSections = const [],
   }) async {
     if (rightmostColumn < 0 || rightmostColumn >= headers.length) {
       throw ArgumentError.value(rightmostColumn, 'rightmostColumn');
@@ -895,41 +968,97 @@ class ExportService {
         build: (context) {
           final widgets = <pw.Widget>[];
 
-          widgets.add(
-            pw.TableHelper.fromTextArray(
-              border: pw.TableBorder.all(color: borderColor, width: 0.5),
-              headers: physical(headers),
-              data: [
-                for (final row in rows) physical(row),
-                if (totalsRow != null) physical(totalsRow),
-              ],
-              headerAlignments: {headers.length - 1: pw.Alignment.centerRight},
-              cellAlignments: {headers.length - 1: pw.Alignment.centerRight},
-              headerDirection: pw.TextDirection.rtl,
-              tableDirection: pw.TextDirection.rtl,
-              textStyleBuilder: (column, cell, row) => totalsRow != null && row == rows.length + 1
-                  ? pw.TextStyle(font: bold ?? regular, fontSize: 8.5, fontWeight: pw.FontWeight.bold)
-                  : null,
-              cellDecoration: (column, cell, row) => totalsRow != null && row == rows.length + 1
-                  ? const pw.BoxDecoration(color: PdfColor.fromInt(0xFFECEFF1))
-                  : const pw.BoxDecoration(),
-              headerStyle: pw.TextStyle(
-                font: bold ?? regular,
-                fontSize: 8.5,
-                fontWeight: pw.FontWeight.bold,
-                color: primaryColor,
+          if (groupedSections.isNotEmpty) {
+            pw.Widget fitted(String value, {required pw.Alignment align,
+                required pw.Font? font, required double size, bool rtl=true}) =>
+              value.trim().isEmpty ? pw.SizedBox() : pw.Align(
+                alignment: align,
+                child: pw.FittedBox(fit: pw.BoxFit.scaleDown, alignment: align,
+                  child: pw.Text(value, softWrap: false,
+                    textDirection: rtl ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+                    style: pw.TextStyle(font: font, fontSize: size))),
+              );
+            for (final section in groupedSections) {
+              widgets.add(pw.NewPage(freeSpace: 85));
+              widgets.add(pw.Container(
+                margin: const pw.EdgeInsets.only(top: 8, bottom: 3),
+                padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                width: double.infinity,
+                color: tableHeaderColor,
+                child: fitted(section.title, align: pw.Alignment.centerRight, font: bold ?? regular, size: 11),
+              ));
+              if (section.note != null) {
+                widgets.add(pw.Padding(
+                  padding: const pw.EdgeInsets.only(bottom: 3),
+                  child: pw.Text(section.note!, textDirection: pw.TextDirection.rtl,
+                    style: pw.TextStyle(font: regular, fontSize: 8.5)),
+                ));
+              }
+              if (section.headers.isEmpty) continue;
+              if (section.rows.any((r)=>r.length!=section.headers.length) ||
+                  (section.totalsRow!=null && section.totalsRow!.length!=section.headers.length)) {
+                throw StateError('عدد الأعمدة لا يتطابق مع الكشف.');
+              }
+              final n=section.headers.length;
+              pw.TableRow row(List<String> data, {bool header=false, bool total=false, int index=0}) =>
+                pw.TableRow(repeat: header,
+                  decoration: pw.BoxDecoration(color: header || total ? tableHeaderColor
+                      : index.isOdd ? alternateRowColor : PdfColors.white),
+                  children: [
+                    for(var k=n-1;k>=0;k--)
+                      pw.Container(height: header?23:18,
+                        padding: const pw.EdgeInsets.symmetric(horizontal: 3,vertical: 2),
+                        child: fitted(data[k],align:k==0?pw.Alignment.centerRight:pw.Alignment.center,
+                          font: header||total?bold??regular:regular,size:header?8.4:8.7,
+                          rtl: header||k==0||!RegExp(r'^[0-9.,%+ /-]+$').hasMatch(data[k]))),
+                  ]);
+              widgets.add(pw.Table(
+                border: pw.TableBorder.all(color: borderColor,width:.45),
+                columnWidths:{for(var k=0;k<n;k++) k:pw.FlexColumnWidth(k==n-1?2.8:1)},
+                children:[
+                  row(section.headers,header:true),
+                  for(var k=0;k<section.rows.length;k++) row(section.rows[k],index:k),
+                  if(section.totalsRow!=null) row(section.totalsRow!,total:true),
+                ],
+              ));
+            }
+          } else {
+            widgets.add(
+              pw.TableHelper.fromTextArray(
+                border: pw.TableBorder.all(color: borderColor, width: 0.5),
+                headers: physical(headers),
+                data: [
+                  for (final row in rows) physical(row),
+                  if (totalsRow != null) physical(totalsRow),
+                ],
+                headerAlignments: {headers.length - 1: pw.Alignment.centerRight},
+                cellAlignments: {headers.length - 1: pw.Alignment.centerRight},
+                headerDirection: pw.TextDirection.rtl,
+                tableDirection: pw.TextDirection.rtl,
+                textStyleBuilder: (column, cell, row) => totalsRow != null && row == rows.length + 1
+                    ? pw.TextStyle(font: bold ?? regular, fontSize: 8.5, fontWeight: pw.FontWeight.bold)
+                    : null,
+                cellDecoration: (column, cell, row) => totalsRow != null && row == rows.length + 1
+                    ? const pw.BoxDecoration(color: PdfColor.fromInt(0xFFECEFF1))
+                    : const pw.BoxDecoration(),
+                headerStyle: pw.TextStyle(
+                  font: bold ?? regular,
+                  fontSize: 8.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: primaryColor,
+                ),
+                headerDecoration: const pw.BoxDecoration(color: tableHeaderColor),
+                headerAlignment: pw.Alignment.center,
+                headerHeight: includeCollectionHeader ? 18 : 22,
+                cellHeight: includeCollectionHeader ? 16 : 20,
+                cellPadding: pw.EdgeInsets.symmetric(horizontal: 4, vertical: includeCollectionHeader ? 2 : 5),
+                cellStyle: pw.TextStyle(font: regular, fontSize: 8, color: PdfColors.black),
+                cellAlignment: pw.Alignment.center,
+                rowDecoration: const pw.BoxDecoration(color: PdfColors.white),
+                oddRowDecoration: const pw.BoxDecoration(color: alternateRowColor),
               ),
-              headerDecoration: const pw.BoxDecoration(color: tableHeaderColor),
-              headerAlignment: pw.Alignment.center,
-              headerHeight: includeCollectionHeader ? 18 : 22,
-              cellHeight: includeCollectionHeader ? 16 : 20,
-              cellPadding: pw.EdgeInsets.symmetric(horizontal: 4, vertical: includeCollectionHeader ? 2 : 5),
-              cellStyle: pw.TextStyle(font: regular, fontSize: 8, color: PdfColors.black),
-              cellAlignment: pw.Alignment.center,
-              rowDecoration: const pw.BoxDecoration(color: PdfColors.white),
-              oddRowDecoration: const pw.BoxDecoration(color: alternateRowColor),
-            ),
-          );
+            );
+          }
 
           widgets.add(_buildSignatures(organization: organization, regular: regular, bold: bold));
           return widgets;

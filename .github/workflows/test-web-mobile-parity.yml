@@ -28,7 +28,8 @@ jobs:
           TAM_COLLECTION_QA: /tmp/tam-closing-2026.pdf
           TAM_COLLECTION_QA_LONG: /tmp/tam-closing-long.pdf
           TAM_COLLECTION_QA_REVIEW: /tmp/tam-review.pdf
-        run: flutter test test/two_sided_card_test.dart test/web_parity_permissions_test.dart test/payment_allocation_rules_test.dart test/union_auditor_permissions_test.dart test/integration/arabic_report_pdf_layout_test.dart test/integration/report_ledger_integration_test.dart test/collection_analysis_test.dart test/district_collection_test.dart test/web_collection_permissions_test.dart test/integration/collection_report_pdf_test.dart test/collection_review_test.dart test/web_cloud_startup_test.dart
+          TAM_OVERDUE_QA: /tmp/tam-overdue.pdf
+        run: flutter test test/two_sided_card_test.dart test/web_parity_permissions_test.dart test/payment_allocation_rules_test.dart test/union_auditor_permissions_test.dart test/integration/arabic_report_pdf_layout_test.dart test/integration/report_ledger_integration_test.dart test/collection_analysis_test.dart test/district_collection_test.dart test/web_collection_permissions_test.dart test/integration/collection_report_pdf_test.dart test/collection_review_test.dart test/web_cloud_startup_test.dart test/overdue_grouping_test.dart test/integration/overdue_grouped_pdf_test.dart
       - name: Check QR decoding and exact number on rendered exports
         run: |
           sudo apt-get update -q && sudo apt-get install -y poppler-utils zbar-tools
@@ -41,6 +42,7 @@ jobs:
           if zbarimg --quiet --raw "$d/preview.png"; then exit 1; fi
           python3 tools/check_collection_final_page.py /tmp/tam-closing-2026.pdf /tmp/tam-closing-long.pdf /tmp/tam-review.pdf
           python3 tools/check_collection_audit.py /tmp/tam-review.pdf
+          python3 tools/check_overdue_pdf.py /tmp/tam-overdue.pdf
           pdftotext -f 1 -l 1 "$d/camera.pdf" - | grep -F 'APM05-02-0007'
       - name: Run role and entry tests in Chrome
         run: flutter test --platform chrome test/web_parity_permissions_test.dart test/web_collection_permissions_test.dart test/collection_analysis_test.dart test/district_collection_test.dart

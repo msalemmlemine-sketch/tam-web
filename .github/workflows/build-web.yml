@@ -46,10 +46,11 @@ jobs:
 
       - name: اختبار تهيئة الاتصال وعرض الواجهة
         run: |
-          TAM_COLLECTION_QA=/tmp/tam-closing-2026.pdf TAM_COLLECTION_QA_LONG=/tmp/tam-closing-long.pdf TAM_COLLECTION_QA_REVIEW=/tmp/tam-review.pdf flutter test test/web_cloud_startup_test.dart test/collection_analysis_test.dart test/collection_review_test.dart test/integration/collection_report_pdf_test.dart
+          TAM_OVERDUE_QA=/tmp/tam-overdue.pdf TAM_COLLECTION_QA=/tmp/tam-closing-2026.pdf TAM_COLLECTION_QA_LONG=/tmp/tam-closing-long.pdf TAM_COLLECTION_QA_REVIEW=/tmp/tam-review.pdf flutter test test/web_cloud_startup_test.dart test/collection_analysis_test.dart test/collection_review_test.dart test/integration/collection_report_pdf_test.dart test/overdue_grouping_test.dart test/integration/overdue_grouped_pdf_test.dart
           if ! command -v pdftotext >/dev/null; then sudo apt-get update -q && sudo apt-get install -y poppler-utils; fi
           python3 tools/check_collection_final_page.py /tmp/tam-closing-2026.pdf /tmp/tam-closing-long.pdf /tmp/tam-review.pdf
           python3 tools/check_collection_audit.py /tmp/tam-review.pdf
+          python3 tools/check_overdue_pdf.py /tmp/tam-overdue.pdf
 
       - name: بناء الويب (release)
         # --base-href ضروري لأن GitHub Pages يخدم الموقع تحت /اسم-المستودع/
