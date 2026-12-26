@@ -112,10 +112,11 @@ class _OrganizationSettingsScreenState extends State<OrganizationSettingsScreen>
           allowedExtensions: ['png', 'jpg', 'jpeg']);
       if (files.isEmpty || !mounted) return;
       final file = files.single;
-      if (file.size > BraknaDocumentSeal.maxBytes) {
+      final bytes = await file.readAsBytes();
+      if (bytes.length > BraknaDocumentSeal.maxBytes) {
         throw StateError('تجاوزت الصورة الحجم المسموح.');
       }
-      await BraknaDocumentSeal.set(kind, await file.readAsBytes());
+      await BraknaDocumentSeal.set(kind, bytes);
       if (mounted) setState(() {});
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
