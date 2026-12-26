@@ -19,5 +19,7 @@ for phrase in [
 ]:
     assert phrase in text, f"Missing {phrase}"
 assert "الديون حسب سنة الاستحقاق" in pages[-1] and "الاعتماد الإداري" in pages[-1]
+for i,page in enumerate(pages,1):
+    print(f"Page {i}: {len(page)} characters; start {page[:150]}")
 assert len(pages) <= 10, f"Layout too long: {len(pages)} pages"
 print(f"43 synthetic institutions: {len(pages)} pages; charts, classifications, separate non-due list and closing table verified")

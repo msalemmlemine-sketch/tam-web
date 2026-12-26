@@ -1046,11 +1046,11 @@ class ExportService {
     // Absolute sides inside a fixed-height header keep the issue date on
     // the physical left and the identity on the right on every PDF page.
     pw.Widget reportHeader() => pw.Container(
-      margin: const pw.EdgeInsets.only(bottom: 10),
+      margin: const pw.EdgeInsets.only(bottom: 7),
       child: pw.Column(
         children: [
           pw.SizedBox(
-            height: 43,
+            height: 40,
             child: pw.Stack(
               children: [
                 pw.Positioned(
@@ -1126,7 +1126,7 @@ class ExportService {
           ),
           pw.Container(
             width: double.infinity,
-            padding: const pw.EdgeInsets.symmetric(vertical: 7, horizontal: 10),
+            padding: const pw.EdgeInsets.symmetric(vertical: 5, horizontal: 10),
             decoration: const pw.BoxDecoration(
               color: primaryColor,
               borderRadius: pw.BorderRadius.all(pw.Radius.circular(4)),
@@ -1174,19 +1174,19 @@ class ExportService {
       );
     }
 
-    pw.Widget paragraph(String text, {double size = 10}) => pw.Padding(
-      padding: const pw.EdgeInsets.only(bottom: 5),
+    pw.Widget paragraph(String text, {double size = 9.7}) => pw.Padding(
+      padding: const pw.EdgeInsets.only(bottom: 3),
       child: pw.Text(
         text,
         textDirection: pw.TextDirection.rtl,
         textAlign: pw.TextAlign.right,
-        style: pw.TextStyle(font: regular, fontSize: size, lineSpacing: 2),
+        style: pw.TextStyle(font: regular, fontSize: size, lineSpacing: 1.4),
       ),
     );
     pw.Widget summaryCard(String label, String value) => pw.Expanded(
       child: pw.Container(
         margin: const pw.EdgeInsets.symmetric(horizontal: 3),
-        height: 68,
+        height: 59,
         padding: const pw.EdgeInsets.all(8),
         decoration: pw.BoxDecoration(
           color: alternateRowColor,
@@ -1409,7 +1409,7 @@ class ExportService {
     doc.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4.landscape,
-        margin: const pw.EdgeInsets.symmetric(horizontal: 32, vertical: 27),
+        margin: const pw.EdgeInsets.symmetric(horizontal: 28, vertical: 21),
         maxPages: 150,
         textDirection: pw.TextDirection.rtl,
         theme: pw.ThemeData.withFont(base: regular, bold: bold),
@@ -1466,7 +1466,7 @@ class ExportService {
           heading('1. الملخص التنفيذي والتحليل الإحصائي'),
           ...report.findings.map((line) => paragraph(line)),
           if (ranked.isNotEmpty) ...[
-            pw.NewPage(freeSpace: 82),
+            pw.NewPage(freeSpace: 72),
             heading('مؤشرات مختارة بحسب البيانات الأصلية'),
             table(['المؤشر', 'المؤسسة', 'المقاطعة', 'القيمة'], [
               ['من الأعلى تسوية', ranked.first.name, ranked.first.district, CollectionAnalysis.rate(ranked.first.collectionRate)],
@@ -1477,13 +1477,13 @@ class ExportService {
                 ['أكبر استحقاق بين الأدنى قبضاً', report.lowestCashTies.first.name, report.lowestCashTies.first.district, '${report.lowestCashTies.first.due} MRU'],
             ], names: const {0,1,2}, weights: const {0:3.3,1:2.8,2:1.6}),
           ],
-          pw.NewPage(freeSpace: 82),
+          pw.NewPage(freeSpace: 72),
           heading('2. توزيع التحصيل حسب المقاطعات'),
           table(['المقاطعة', ...metricHeaders], [
             ...report.districts.map(districtStat),
             if (report.districts.length > 1) districtStat(t),
           ]),
-          pw.NewPage(freeSpace: 82),
+          pw.NewPage(freeSpace: 72),
           heading('وضع تسوية المنتسبين ذوي الاستحقاق حسب المقاطعة'),
           table(['المقاطعة', 'ذوو الاستحقاق', 'تسوية كاملة', 'تسوية جزئية', 'دون تسوية مسجلة'], [
             for (final g in [...report.districts, t])
@@ -1494,35 +1494,40 @@ class ExportService {
             districtChart(report.districts.skip(i).take(8).toList(), continuation: i > 0),
           if (report.districts.any((g) => g.subscription < 0))
             paragraph('تُعرض المقبوضات السالبة رقميًا فقط؛ لا تمثلها الأعمدة الموجبة.', size: 8),
-          pw.NewPage(freeSpace: 82),
-          heading('3. المؤسسات الأعلى التزاماً بحسب نسبة التسوية'),
+          pw.NewPage(freeSpace: 72),
+          heading('3. المؤسسات الأعلى التزاماً بحسب نسبة التسوية (أبرز 5)'),
           if (ranked.isEmpty)
             paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
           else
-            institutionTable(ranked.take(10).toList()),
-          pw.NewPage(freeSpace: 82),
-          heading('4. المؤسسات الأدنى في نسبة التسوية'),
+            institutionTable(ranked.take(5).toList()),
+          pw.NewPage(freeSpace: 72),
+          heading('4. المؤسسات الأدنى في نسبة التسوية (أبرز 5)'),
           if (ranked.isEmpty)
             paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
           else
-            institutionTable(ranked.reversed.take(10).toList()),
-          pw.NewPage(freeSpace: 82),
-          heading('5. المؤسسات الأقل دفعاً خلال الفترة'),
+            institutionTable(ranked.reversed.take(5).toList()),
+          pw.NewPage(freeSpace: 72),
+          heading('5. المؤسسات الأقل دفعاً خلال الفترة (أبرز 5)'),
           if (ranked.isEmpty)
             paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
           else
-            institutionTable(report.leastCash.take(10).toList()),
-          pw.NewPage(freeSpace: 82),
+            institutionTable(report.leastCash.take(5).toList()),
+          pw.NewPage(freeSpace: 72),
           heading('6. أولويات المتابعة حسب الديون المتراكمة منذ 2026'),
           if (report.debtPriority.isEmpty)
             paragraph('لا توجد مؤسسة ذات متأخرات مسجلة.')
           else
-            institutionTable(report.debtPriority.take(10).toList()),
-          pw.NewPage(freeSpace: 82),
+            table(['المؤسسة', 'المقاطعة', 'الدين التراكمي (MRU)', 'حالة التواصل'], [
+              for (final g in report.debtPriority.take(5))
+                [g.name, g.district, '${g.cumulativeDebt}', 'غير موثّقة في البيانات المتاحة'],
+            ], names: const {0,1,3}, weights: const {0: 2.8,1:1.5,3:2.8}),
+          if (report.debtPriority.isNotEmpty)
+            paragraph('أكبر خمس أولويات. حالة التواصل لا تعني أن المؤسسة لم تُتصل بها؛ لا سجل تواصل متاح لهذا التقرير. ينبغي توثيق اتصال كل مندوب ونتيجة المتابعة.', size: 8.5),
+          pw.NewPage(freeSpace: 72),
           heading('7. الكشف الكامل للمؤسسات ذات الاستحقاق'),
           institutionTable([...dueGroups, dueSubtotal]),
           if (noDue.isNotEmpty) ...[
-            pw.NewPage(freeSpace: 82),
+            pw.NewPage(freeSpace: 72),
             heading('المؤسسات دون استحقاق في السنة المختارة'),
             paragraph('عددها ${noDue.length}؛ لا تدخل في ترتيب الالتزام. إجمالي مقبوضاتها ${noDueSubtotal.subscription} MRU عبر ${noDueSubtotal.receipts} عمليات.'
                 + (showPriorDebt ? ' الديون المتراكمة في هذه المجموعة: ${noDueSubtotal.cumulativeDebt} MRU.' : ''), size: 9),
@@ -1532,7 +1537,7 @@ class ExportService {
               rowHeight: 17),
           ],
           paragraph('إجمالي المقبوضات لجميع المؤسسات: ${t.subscription} MRU، وإجمالي المستحقات: ${t.due} MRU.', size: 9),
-          pw.NewPage(freeSpace: 82),
+          pw.NewPage(freeSpace: 72),
           heading('8. التوزيع الشهري للاشتراكات'),
           table(
             [
@@ -1568,20 +1573,11 @@ class ExportService {
             ],
           ),
           if (report.months.isNotEmpty) monthlyChart(report.months),
-          pw.NewPage(freeSpace: 82),
+          pw.NewPage(freeSpace: 72),
           heading('9. توصيات المتابعة'),
           ...report.recommendations.asMap().entries.map(
             (e) => paragraph('${e.key + 1}. ${e.value}'),
           ),
-          if (report.debtPriority.isNotEmpty) ...[
-            pw.NewPage(freeSpace: 82),
-            heading('قائمة أولويات التواصل والمتابعة'),
-            table(['المؤسسة', 'المقاطعة', 'الدين التراكمي (MRU)', 'حالة التواصل'], [
-              for (final g in report.debtPriority.take(5))
-                [g.name, g.district, '${g.cumulativeDebt}', 'غير موثّقة في البيانات المتاحة'],
-            ], names: const {0,1,3}, weights: const {0: 2.8,1:1.5,3:2.8}),
-            paragraph('الحالة لا تعني أن المؤسسة لم تُتصل بها؛ لا سجل تواصل متاح لهذا التقرير. ينبغي توثيق اتصال كل مندوب ونتيجة المتابعة.', size: 8.5),
-          ],
           pw.NewPage(freeSpace: 90),
           heading('10. المنهجية وحدود الاستدلال'),
           paragraph(report.methodology, size: 9),
