@@ -1223,7 +1223,7 @@ class ExportService {
       required pw.TextStyle style,
       required pw.Alignment align,
       required bool forceRtl,
-    }) => pw.Align(
+    }) => value.trim().isEmpty ? pw.SizedBox() : pw.Align(
       alignment: align,
       child: pw.FittedBox(
         fit: pw.BoxFit.scaleDown,
