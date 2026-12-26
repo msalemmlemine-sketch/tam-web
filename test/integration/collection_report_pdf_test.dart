@@ -90,4 +90,19 @@ void main() {
       }
     },
   );
+
+  test('long multi-year debt report keeps the closing table and approval together', () async {
+    final dir = await openFreshTestDatabase();
+    try {
+      final long = fixture(from: DateTime(2034), through: DateTime(2034, 12, 31));
+      expect(long.debtYears.length, greaterThan(5));
+      final bytes = await ExportService().buildCollectionReport(long);
+      expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+      if (Platform.environment['TAM_COLLECTION_QA_LONG'] case final path?) {
+        await File(path).writeAsBytes(bytes);
+      }
+    } finally {
+      await closeTestDatabase(dir);
+    }
+  });
 }

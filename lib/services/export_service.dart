@@ -1252,6 +1252,23 @@ class ExportService {
       '${g.subscription}',
       '${g.receipts}',
     ];
+    // Keep the final debt table (last five rows at most) and approval on
+    // the same physical page. Long year ranges may continue earlier,
+    // but the final rows and total are never separated from the seals.
+    const debtHeaders = [
+      'السنة',
+      'المستحق',
+      'المسوّى حتى تاريخ التقرير',
+      'الديون المتبقية',
+    ];
+    final debtRows = <List<String>>[
+      ...report.debtYears.map(
+        (g) => [g.name, '${g.due}', '${g.settled}', '${g.remaining}'],
+      ),
+      if (report.debtYears.length > 1)
+        ['الإجمالي', '${t.cumulativeDue}', '${t.cumulativeSettled}', '${t.cumulativeDebt}'],
+    ];
+    final earlierDebtRows = (debtRows.length - 5).clamp(0, debtRows.length).toInt();
     final ranked = report.ranked;
     final noDue = report.institutions.where((g) => g.due == 0).toList();
     doc.addPage(
@@ -1419,39 +1436,13 @@ class ExportService {
               ],
             ],
           ),
-          pw.NewPage(
-            freeSpace: (100 + 24 * (report.debtYears.take(10).length + 1))
-                .clamp(104, 415)
-                .toDouble(),
-          ),
-          heading('9. الديون حسب سنة الاستحقاق منذ 2026'),
-          table(
-            [
-              'السنة',
-              'المستحق',
-              'المسوّى حتى تاريخ التقرير',
-              'الديون المتبقية',
-            ],
-            [
-              ...report.debtYears.map(
-                (g) => [g.name, '${g.due}', '${g.settled}', '${g.remaining}'],
-              ),
-              if (report.debtYears.length > 1)
-                [
-                  'الإجمالي',
-                  '${t.cumulativeDue}',
-                  '${t.cumulativeSettled}',
-                  '${t.cumulativeDebt}',
-                ],
-            ],
-          ),
           pw.NewPage(freeSpace: 180),
-          heading('10. توصيات المتابعة'),
+          heading('9. توصيات المتابعة'),
           ...report.recommendations.asMap().entries.map(
             (e) => paragraph('${e.key + 1}. ${e.value}'),
           ),
           pw.NewPage(freeSpace: 190),
-          heading('11. المنهجية وحدود الاستدلال'),
+          heading('10. المنهجية وحدود الاستدلال'),
           paragraph(report.methodology, size: 9),
           paragraph(
             districtScope != null
@@ -1459,52 +1450,67 @@ class ExportService {
                 : 'البيانات السحابية تُقرأ عبر صفحات متتابعة ولا تمثل لقطة خادم ذرية؛ يعكس التقرير السجلات المرئية للحساب وقت القراءة.',
             size: 9,
           ),
-          pw.NewPage(freeSpace: 180),
-          heading('12. الاعتماد الإداري'),
-          if (districtScope != null) ...[
-            paragraph(
-              'صادر ضمن نطاق المقاطعة المصرّح به. لا يحمل أختام المكتب الجهوي، ولا يتضمن بيانات فردية.',
-            ),
-          ] else if (stamped) ...[
-            pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceEvenly,
+          if (earlierDebtRows > 0) ...[
+            pw.NewPage(freeSpace: 100),
+            heading('11. الديون حسب سنة الاستحقاق منذ 2026'),
+            table(debtHeaders, debtRows.take(earlierDebtRows).toList()),
+          ],
+          pw.Inseparable(
+            child: pw.Column(
+              mainAxisSize: pw.MainAxisSize.min,
               children: [
-                for (var i = 0; i < seals.length; i++)
-                  pw.Column(
-                    mainAxisAlignment: pw.MainAxisAlignment.center,
+                heading(earlierDebtRows > 0
+                    ? '11. الديون حسب سنة الاستحقاق منذ 2026 (تابع)'
+                    : '11. الديون حسب سنة الاستحقاق منذ 2026'),
+                table(debtHeaders, debtRows.skip(earlierDebtRows).toList()),
+                heading('12. الاعتماد الإداري'),
+                if (districtScope != null) ...[
+                  paragraph(
+                    'صادر ضمن نطاق المقاطعة المصرّح به. لا يحمل أختام المكتب الجهوي، ولا يتضمن بيانات فردية.',
+                  ),
+                ] else if (stamped) ...[
+                  pw.Row(
+                    mainAxisAlignment: pw.MainAxisAlignment.spaceEvenly,
                     children: [
-                      pw.Image(
-                        seals[i],
-                        width: 36 * PdfPageFormat.mm,
-                        height: 36 * PdfPageFormat.mm,
-                        fit: pw.BoxFit.contain,
-                      ),
-                      pw.SizedBox(height: 7),
-                      pw.Text(
-                        ['المنسق الجهوي', 'أمين التنظيم', 'أمين المالية'][i],
-                        textDirection: pw.TextDirection.rtl,
-                        style: pw.TextStyle(
-                          font: bold,
-                          fontSize: 11,
-                          color: primaryColor,
+                      for (var i = 0; i < seals.length; i++)
+                        pw.Column(
+                          mainAxisAlignment: pw.MainAxisAlignment.center,
+                          children: [
+                            pw.Image(
+                              seals[i],
+                              width: 36 * PdfPageFormat.mm,
+                              height: 36 * PdfPageFormat.mm,
+                              fit: pw.BoxFit.contain,
+                            ),
+                            pw.SizedBox(height: 7),
+                            pw.Text(
+                              ['المنسق الجهوي', 'أمين التنظيم', 'أمين المالية'][i],
+                              textDirection: pw.TextDirection.rtl,
+                              style: pw.TextStyle(
+                                font: bold,
+                                fontSize: 11,
+                                color: primaryColor,
+                              ),
+                            ),
+                            pw.SizedBox(height: 3),
+                            pw.Text(
+                              names[i]!,
+                              textDirection: pw.TextDirection.rtl,
+                              style: pw.TextStyle(font: regular, fontSize: 10),
+                            ),
+                          ],
                         ),
-                      ),
-                      pw.SizedBox(height: 3),
-                      pw.Text(
-                        names[i]!,
-                        textDirection: pw.TextDirection.rtl,
-                        style: pw.TextStyle(font: regular, fontSize: 10),
-                      ),
                     ],
                   ),
+                ] else ...[
+                  paragraph(
+                    'لم تتحقق جميع شروط وضع الأختام الثلاثة (الصلاحية، النطاق الجهوي، اكتمال البيانات والمزامنة، وتفعيل الأختام). هذه النسخة غير معتمدة.',
+                  ),
+                  _buildSignatures(organization: org, regular: regular, bold: bold),
+                ],
               ],
             ),
-          ] else ...[
-            paragraph(
-              'لم تتحقق جميع شروط وضع الأختام الثلاثة (الصلاحية، النطاق الجهوي، اكتمال البيانات والمزامنة، وتفعيل الأختام). هذه النسخة غير معتمدة.',
-            ),
-            _buildSignatures(organization: org, regular: regular, bold: bold),
-          ],
+          ),
         ],
       ),
     );
