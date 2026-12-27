@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../models/app_role.dart';
 import '../../services/collection_report_service.dart';
+import '../../services/collection_followup_service.dart';
+import 'collection_followup_screen.dart';
 import '../../services/export_service.dart';
 import '../../services/payment_analysis.dart';
 import '../../services/permission_service.dart';
@@ -219,6 +221,12 @@ class _CollectionAnalysisScreenState extends State<CollectionAnalysisScreen> {
       appBar: AppBar(
         title: Text('تحليل اشتراكات ${_range.start.year}'),
         actions: [
+          if (CollectionFollowupService.canOpen)
+            IconButton(tooltip:'متابعة التواصل مع المؤسسات',
+              onPressed:_exporting?null:() async {
+                await Navigator.of(context).push(MaterialPageRoute(builder:(_)=>const CollectionFollowupScreen()));
+                if (mounted) setState(_load);
+              }, icon:const Icon(Icons.contact_phone_outlined)),
           IconButton(
             tooltip: 'تحديث الأرقام',
             onPressed: _exporting ? null : () => setState(_load),

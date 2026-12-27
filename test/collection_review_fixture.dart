@@ -14,10 +14,10 @@ CollectionAnalysis reviewFixture() {
   for (var n=0; n<26; n++) {
     for (var m=0; m<(n==25?3:1); m++) {
       final key='m$n-$m';
-      members.add({'id':key,'district_id':'d${n%6}','institution_id':'i$n','created_at':'2026-01-01','is_archived':false,'membership_status':'active'});
+      members.add({'id':key,'name':'منتسب تجريبي ${n+1}-${m+1}','district_id':'d${n%6}','institution_id':'i$n','created_at':'2026-01-01','is_archived':false,'membership_status':'active'});
       if(n<10){
         final amount=n<5?1200:600;
-        payments.add({'id':'p$n-$m','member_id':key,'payment_year':2026,'payment_month':10,'payment_date':'2026-10-15','created_at':'2026-10-15','subscription_amount':amount,'card_fee':0,'total_amount':amount});
+        payments.add({'id':'p$n-$m','payment_method':'cash','member_id':key,'payment_year':2026,'payment_month':10,'payment_date':'2026-10-15','created_at':'2026-10-15','subscription_amount':amount,'card_fee':0,'total_amount':amount});
       }
     }
   }

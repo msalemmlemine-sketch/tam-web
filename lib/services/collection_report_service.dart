@@ -1,13 +1,17 @@
 import '../core/database/app_database.dart';
 import '../models/app_role.dart';
 import 'cloud_config.dart';
+import 'collection_followups.dart';
+import 'collection_followup_service.dart';
 import 'payment_analysis.dart';
 import 'permission_service.dart';
 import 'subscription_ledger.dart';
 import 'supabase_service.dart';
 
 /// Read-only. Cloud reads use the user's existing RLS permissions and only
-/// request fields needed for aggregation; no member names/phone numbers.
+/// request fields needed for the report and receipt reconciliation. The full
+/// export permission is required before requesting names, and phone numbers
+/// and payment account references are not queried.
 class CollectionReportService {
   Future<List<Map<String, dynamic>>> _pages(
     String table,
@@ -40,9 +44,9 @@ class CollectionReportService {
   static const _districtFields = 'id,sync_uuid,name';
   static const _institutionFields = 'id,district_id,name';
   static const _memberFields =
-      'id,sync_uuid,district_id,institution_id,joined_on,membership_status,status_date,is_archived,created_at';
+      'id,sync_uuid,district_id,institution_id,name,joined_on,membership_status,status_date,is_archived,created_at';
   static const _paymentFields =
-      'id,member_id,payment_year,payment_month,payment_date,subscription_amount,card_fee,total_amount,created_at,voided_at';
+      'id,sync_uuid,member_id,member_name,payment_year,payment_month,payment_date,payment_method,subscription_amount,card_fee,total_amount,created_at,voided_at';
 
   Future<CollectionAnalysis> load({
     required DateTime from,
@@ -121,6 +125,13 @@ class CollectionReportService {
         );
         final pending = pendingRows.single['n'] as int;
         if (!sameActor()) throw StateError('تغيّر الحساب.');
+        var followups = const CollectionFollowups.unavailable();
+        try {
+          followups = await CollectionFollowupService().load();
+        } catch (_) {
+          // Missing or inaccessible follow-up data is not an observed status.
+        }
+        if (!sameActor()) throw StateError('تغيّر الحساب.');
         return CollectionAnalysis.calculate(
           from: from,
           through: through,
@@ -144,6 +155,7 @@ class CollectionReportService {
               actor?.role == AppRole.administrator,
           accountId: account,
           pending: pending,
+          followups: followups,
         );
       } catch (_) {
         if (denied) throw StateError('الحساب السحابي غير مخوّل للتقارير.');
@@ -213,6 +225,11 @@ class CollectionReportService {
         ),
         source: 'النسخة المحلية (تقديرية؛ لم يتم التحقق من سياسة السحابة والاستحقاقات السنوية)',
         pending: pending,
+        // A cloud-enabled offline draft cannot newly export identifiable
+        // operations or make definitive claims about the cloud population.
+        operationDetailsAvailable: !CloudConfig.enabled,
+        populationComplete: !CloudConfig.enabled,
+        allowLocalReceiptKey: !CloudConfig.enabled,
       );
     });
     if (!sameActor()) throw StateError('تغيّر الحساب أثناء إعداد التقرير.');

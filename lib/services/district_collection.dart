@@ -86,6 +86,11 @@ CollectionAnalysis districtCollectionFromSnapshot(
     ),
     source:
         'نطاق المقاطعة المصرح به: $name. يضم المؤسسات ذات المنتسبين المرئيين للحساب، دون دفعات غير مرتبطة أو مؤرشفين.',
+    // The server intentionally returns only institutions with visible records,
+    // and aggregate payment inputs. Do not expose names/receipt details or
+    // claim that archived members or empty institutions have zero counts.
+    operationDetailsAvailable: false,
+    populationComplete: false,
     cloudVerified: false, // never allow regional office seals for a district representative
   );
 }

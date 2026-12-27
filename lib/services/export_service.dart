@@ -1,6 +1,7 @@
 import 'supabase_service.dart';
 import 'receipt_payment_details.dart';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import '../models/payment_method.dart';
 import 'cloud_config.dart';
@@ -819,7 +820,7 @@ class ExportService {
       ReportTableSection(
         title: 'ملخص المتأخرات حسب المقاطعات',
         note: 'الأرصدة حتى ${report.date}؛ المبالغ بالأوقية الجديدة (MRU). يشمل الكشف المنتسبين ذوي الرصيد المتبقي فقط، بحسب الدفتر المتاح وقت إعداد التقرير.',
-        headers: const ['المقاطعة','المؤسسات','المتأخرون','المستحق','المسوّى','المتبقي'],
+        headers: const ['المقاطعة','المؤسسات','المتأخرون','المستحق','المسوى','المتبقي'],
         rows: [
           for(final d in report.districts)
             [d.name,'${d.institutions.length}','${d.totals.count}',
@@ -834,7 +835,7 @@ class ExportService {
         output.add(ReportTableSection(
           title: 'المؤسسة: ${institution.name}',
           note: 'المقاطعة: ${district.name} | المتأخرون: ${institution.totals.count} | المتبقي: ${institution.totals.remaining.toStringAsFixed(0)} MRU',
-          headers: ['اسم المنتسب - ${institution.name}', 'المستحق','المسوّى','المتبقي','المقبوض','غير المخصص'],
+          headers: ['اسم المنتسب - ${institution.name}', 'المستحق','المسوى','المتبقي','المقبوض','غير المخصص'],
           rows: [
             for(final r in institution.rows) [r.member.name,...GroupedOverdueReport.memberNumbers(r)],
           ],
@@ -844,7 +845,7 @@ class ExportService {
       output.add(ReportTableSection(
         title:'إجمالي المقاطعة: ${district.name}',
         note:'${district.totals.count} منتسبًا في ${district.institutions.length} مؤسسة',
-        headers: const ['المجموع','المستحق','المسوّى','المتبقي','المقبوض','غير المخصص'],
+        headers: const ['المجموع','المستحق','المسوى','المتبقي','المقبوض','غير المخصص'],
         rows: [],
         totalsRow: ['إجمالي المقاطعة',...district.totals.numbers],
       ));
@@ -852,7 +853,7 @@ class ExportService {
     output.add(ReportTableSection(
       title:'الإجمالي العام لكشف المتأخرات',
       note:'${report.totals.count} منتسبًا في ${report.institutions.length} مؤسسة و${report.districts.length} مقاطعة',
-      headers:const ['المجموع','المستحق','المسوّى','المتبقي','المقبوض','غير المخصص'],
+      headers:const ['المجموع','المستحق','المسوى','المتبقي','المقبوض','غير المخصص'],
       rows:[],
       totalsRow:['الإجمالي العام',...report.totals.numbers],
     ));
@@ -1352,7 +1353,11 @@ class ExportService {
       required pw.TextStyle style,
       required pw.Alignment align,
       required bool forceRtl,
-    }) => value.trim().isEmpty ? pw.SizedBox() : pw.Align(
+    }) => value.trim().isEmpty ? pw.SizedBox() :
+      (!forceRtl && RegExp(r'^[0-9.,%+ /-]+$').hasMatch(value) && value.length <= 3)
+        ? pw.Align(alignment: align, child: pw.Text(value,
+            textDirection: pw.TextDirection.ltr, softWrap: false, style: style))
+        : pw.Align(
       alignment: align,
       child: pw.FittedBox(
         fit: pw.BoxFit.scaleDown,
@@ -1412,7 +1417,7 @@ class ExportService {
     final metricHeaders = [
       'ذوو الاستحقاق',
       'المستحق',
-      'المسوّى',
+      'المسوى',
       if (showPriorDebt) 'متبقي السنة' else 'الرصيد المتبقي',
       if (showPriorDebt) 'ديون منذ 2026',
       'نسبة التسوية',
@@ -1443,6 +1448,65 @@ class ExportService {
             textDirection: pw.TextDirection.rtl),
       ],
     );
+    pw.Widget settlementDonut() {
+      final counts = [t.fullyPaid, t.partiallyPaid, t.unpaid];
+      final labels = ['تسوية كاملة', 'تسوية جزئية', 'دون تسوية مسجلة'];
+      final colors = ['#12806B', '#D99A34', '#B64B56'];
+      final pdfColors = [PdfColor.fromInt(0xFF12806B), PdfColor.fromInt(0xFFD99A34), PdfColor.fromInt(0xFFB64B56)];
+      var angle = -math.pi / 2;
+      final paths = <String>[];
+      String point(double radius, double a) =>
+          '${(50 + radius * math.cos(a)).toStringAsFixed(2)} ${(50 + radius * math.sin(a)).toStringAsFixed(2)}';
+      if (t.eligible > 0) {
+        for (var i = 0; i < counts.length; i++) {
+          if (counts[i] == 0) continue;
+          final end = angle + math.pi * 2 * counts[i] / t.eligible;
+          final steps = (64 * counts[i] / t.eligible).ceil().clamp(2, 64).toInt();
+          final points = [
+            for (var k = 0; k <= steps; k++) point(46, angle + (end - angle) * k / steps),
+            for (var k = steps; k >= 0; k--) point(29, angle + (end - angle) * k / steps),
+          ];
+          paths.add('<path fill="${colors[i]}" d="M ${points.join(' L ')} Z"/>');
+          angle = end;
+        }
+      }
+      final svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">'
+          + (paths.isEmpty ? '<circle cx="50" cy="50" r="37" stroke="#CBD5D9" stroke-width="17" fill="none"/>' : paths.join())
+          + '</svg>';
+      String rateFor(int n) => CollectionAnalysis.rate(t.eligible == 0 ? null : n * 100 / t.eligible);
+      return pw.Inseparable(child: pw.Container(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        margin: const pw.EdgeInsets.only(top: 5),
+        decoration: pw.BoxDecoration(color: alternateRowColor, border: pw.Border.all(color: borderColor, width: .6)),
+        child: pw.Row(children: [
+          pw.SizedBox(width: 96, height: 96, child: pw.Stack(alignment: pw.Alignment.center, children: [
+            pw.SvgImage(svg: svg, width: 92, height: 92),
+            pw.Text('${t.eligible}', textDirection: pw.TextDirection.ltr, style: pw.TextStyle(font: bold, fontSize: 15, color: primaryColor)),
+          ])),
+          pw.SizedBox(width: 16),
+          pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            pw.Text('وضع تسوية المنتسبين ذوي الاستحقاق', textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: bold, fontSize: 11, color: primaryColor)),
+            for (var i = 0; i < labels.length; i++)
+              pw.Row(children: [
+                pw.SizedBox(width: 76, child: fixedText(rateFor(counts[i]), style: pw.TextStyle(font: regular, fontSize: 9), align: pw.Alignment.center, forceRtl: false)),
+                pw.SizedBox(width: 42, child: pw.Text('${counts[i]}', textAlign: pw.TextAlign.center, textDirection: pw.TextDirection.ltr, style: pw.TextStyle(font: bold, fontSize: 10))),
+                pw.Expanded(child: legend(pdfColors[i], labels[i])),
+              ]),
+          ])),
+          pw.Expanded(child: pw.Column(children: [
+            pw.Text('نسبة التسوية الكلية أو الجزئية', style: pw.TextStyle(font: regular, fontSize: 9)),
+            pw.Text(CollectionAnalysis.rate(t.settlementParticipationRate), textDirection: t.settlementParticipationRate == null ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+              style: pw.TextStyle(font: bold, fontSize: 17, color: primaryColor)),
+            pw.SizedBox(height: 6),
+            pw.Text('متوسط قيمة عملية الاشتراك بالأوقية الجديدة', style: pw.TextStyle(font: regular, fontSize: 9)),
+            pw.Text(t.averageOperation?.toStringAsFixed(2) ?? 'غير منطبق',
+              textDirection: t.averageOperation == null ? pw.TextDirection.rtl : pw.TextDirection.ltr,
+              style: pw.TextStyle(font: bold, fontSize: 16, color: primaryColor)),
+          ])),
+        ]),
+      ));
+    }
+
     pw.Widget districtChart(List<CollectionGroup> groups, {required bool continuation}) {
       final scale = report.districts.fold<int>(1, (m, g) =>
           [m, g.due, g.subscription].reduce((a, b) => a > b ? a : b));
@@ -1460,10 +1524,21 @@ class ExportService {
       return pw.Inseparable(child: pw.Column(mainAxisSize: pw.MainAxisSize.min, children: [
         heading(continuation ? 'مقارنة المقاطعات (تابع)' : 'مقارنة المستحق والمقبوض حسب المقاطعة'),
         pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceAround, children: [
-          legend(chartDueColor, 'المستحق حتى نهاية الفترة (MRU)'),
-          legend(chartCashColor, 'المقبوض خلال الفترة (MRU)'),
+          legend(chartDueColor, 'المستحق حتى نهاية الفترة'),
+          legend(chartCashColor, 'المقبوض خلال الفترة'),
         ]),
         pw.SizedBox(height: 4),
+        pw.Row(children: [
+          pw.SizedBox(width: 280, child: pw.Column(children: [
+            pw.Container(height: .6, color: PdfColors.grey600),
+            pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+              for (final n in [scale, (scale * .75).round(), (scale * .5).round(), (scale * .25).round(), 0])
+                pw.Text('$n', textDirection: pw.TextDirection.ltr, style: pw.TextStyle(font: regular, fontSize: 8)),
+            ]),
+          ])),
+          pw.SizedBox(width: 62),
+          pw.Expanded(child: pw.Text('المقاطعة | الوحدة: MRU', textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: bold, fontSize: 8))),
+        ]),
         for (final g in groups)
           pw.Container(
             padding: const pw.EdgeInsets.symmetric(vertical: 3),
@@ -1482,21 +1557,33 @@ class ExportService {
     pw.Widget monthlyChart(List<CollectionGroup> groups) {
       final scale = groups.fold<int>(1, (m, g) => g.subscription > m ? g.subscription : m);
       return pw.Inseparable(child: pw.Column(mainAxisSize: pw.MainAxisSize.min, children: [
-        heading('التطور الشهري للمقبوضات (MRU)'),
+        heading('التطور الشهري للمقبوضات'),
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.center, children: [legend(chartCashColor, 'الاشتراكات المقبوضة'), pw.SizedBox(width: 12), pw.Text('MRU', textDirection: pw.TextDirection.ltr, style: pw.TextStyle(font: regular, fontSize: 9))]),
+        pw.SizedBox(height: 5),
         pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
-          for (final g in groups)
-            pw.Expanded(child: pw.Column(mainAxisSize: pw.MainAxisSize.min, children: [
-              fixedText('${g.subscription}', style: pw.TextStyle(font: regular,fontSize: 8.3),
-                  align: pw.Alignment.center, forceRtl: false),
-              pw.SizedBox(height: 3),
-              pw.Container(width: 13, height: 67 * g.subscription.clamp(0, scale).toDouble() / scale,
-                color: chartCashColor),
-              pw.SizedBox(height: 3),
-              fixedText(g.name, style: pw.TextStyle(font: regular,fontSize: 8.2),
-                  align: pw.Alignment.center, forceRtl: false),
+          pw.SizedBox(width: 49, child: pw.Column(children: [
+            pw.SizedBox(height: 82, child: pw.Column(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+              for (final n in [scale, (scale * 2 / 3).round(), (scale / 3).round(), 0])
+                pw.Text('$n', textDirection: pw.TextDirection.ltr, style: pw.TextStyle(font: regular, fontSize: 8)),
             ])),
+            pw.SizedBox(height: 14),
+          ])),
+          pw.Expanded(child: pw.Column(children: [
+            pw.Container(decoration: const pw.BoxDecoration(border: pw.Border(left: pw.BorderSide(color: PdfColors.grey600), bottom: pw.BorderSide(color: PdfColors.grey600))),
+              child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+                for (final g in groups)
+                  pw.Expanded(child: pw.SizedBox(height: 82, child: pw.Column(mainAxisAlignment: pw.MainAxisAlignment.end, children: [
+                    fixedText('${g.subscription}', style: pw.TextStyle(font: regular, fontSize: 8), align: pw.Alignment.center, forceRtl: false),
+                    pw.SizedBox(height: 2),
+                    pw.Container(width: 14, height: 66 * g.subscription.clamp(0, scale).toDouble() / scale, color: chartCashColor),
+                  ]))),
+              ])),
+            pw.Row(children: [
+              for (final g in groups)
+                pw.Expanded(child: pw.SizedBox(height: 14, child: fixedText(g.name, style: pw.TextStyle(font: regular, fontSize: 8), align: pw.Alignment.center, forceRtl: false))),
+            ]),
+          ])),
         ]),
-        pw.SizedBox(height: 2),
         if (groups.any((g) => g.subscription < 0))
           paragraph('تُعرض القيم السالبة رقميًا فقط؛ لا تمثلها الأعمدة الموجبة.', size: 8),
       ]));
@@ -1526,14 +1613,12 @@ class ExportService {
     ];
     final dueSubtotal = CollectionGroup.subtotal('إجمالي المؤسسات ذات الاستحقاق', dueGroups);
     final noDueSubtotal = CollectionGroup.subtotal('إجمالي المؤسسات دون استحقاق', noDue);
-    List<String> smallNoDue(CollectionGroup g) => [g.name, g.district,
-      '${g.subscription}', '${g.receipts}', if (showPriorDebt) '${g.cumulativeDebt}'];
-    final noDueHeaders = ['المؤسسة', 'المقاطعة', 'المقبوض', 'العمليات', if (showPriorDebt) 'الدين التراكمي'];
+    final noDueHeaders = ['المؤسسة', 'المقاطعة', 'المنتسبون المسجلون', 'سبب عدم الاستحقاق', 'المقبوض', 'العمليات', if (showPriorDebt) 'الدين التراكمي'];
     final noDueRows = <List<String>>[
-      for (var i = 0; i < noDue.length; i += 2)
-        [...smallNoDue(noDue[i]),
-          if (i + 1 < noDue.length) ...smallNoDue(noDue[i + 1])
-          else ...List<String>.filled(noDueHeaders.length, '')],
+      for (final g in noDue) [g.name, g.district,
+        report.populationComplete ? '${g.registeredMembers}' : 'غير متاح',
+        report.populationComplete ? g.noDueReason : 'غير محدد في كشف المقاطعة',
+        '${g.subscription}', '${g.receipts}', if (showPriorDebt) '${g.cumulativeDebt}'],
     ];
     doc.addPage(
       pw.MultiPage(
@@ -1592,10 +1677,12 @@ class ExportService {
               ),
             ],
           ),
+          settlementDonut(),
+          pw.NewPage(freeSpace: 112),
           heading('1. الملخص التنفيذي والتحليل الإحصائي'),
           ...report.findings.map((line) => paragraph(line)),
           if (ranked.isNotEmpty) ...[
-            pw.NewPage(freeSpace: 72),
+            pw.NewPage(freeSpace: 112),
             heading('مؤشرات مختارة بحسب البيانات الأصلية'),
             table(['المؤشر', 'المؤسسة', 'المقاطعة', 'القيمة'], [
               ['من الأعلى تسوية', ranked.first.name, ranked.first.district, CollectionAnalysis.rate(ranked.first.collectionRate)],
@@ -1606,13 +1693,13 @@ class ExportService {
                 ['أكبر استحقاق بين الأدنى قبضاً', report.lowestCashTies.first.name, report.lowestCashTies.first.district, '${report.lowestCashTies.first.due} MRU'],
             ], names: const {0,1,2}, weights: const {0:3.3,1:2.8,2:1.6}),
           ],
-          pw.NewPage(freeSpace: 72),
+          pw.NewPage(freeSpace: 112),
           heading('2. توزيع التحصيل حسب المقاطعات'),
           table(['المقاطعة', ...metricHeaders], [
             ...report.districts.map(districtStat),
             if (report.districts.length > 1) districtStat(t),
           ]),
-          pw.NewPage(freeSpace: 72),
+          pw.NewPage(freeSpace: 112),
           heading('وضع تسوية المنتسبين ذوي الاستحقاق حسب المقاطعة'),
           table(['المقاطعة', 'ذوو الاستحقاق', 'تسوية كاملة', 'تسوية جزئية', 'دون تسوية مسجلة'], [
             for (final g in [...report.districts, t])
@@ -1623,51 +1710,45 @@ class ExportService {
             districtChart(report.districts.skip(i).take(8).toList(), continuation: i > 0),
           if (report.districts.any((g) => g.subscription < 0))
             paragraph('تُعرض المقبوضات السالبة رقميًا فقط؛ لا تمثلها الأعمدة الموجبة.', size: 8),
-          pw.NewPage(freeSpace: 72),
+          pw.NewPage(freeSpace: 112),
           heading('3. المؤسسات الأعلى التزاماً بحسب نسبة التسوية (أبرز 5)'),
           if (ranked.isEmpty)
             paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
           else
             institutionTable(ranked.take(5).toList()),
-          pw.NewPage(freeSpace: 72),
+          pw.NewPage(freeSpace: 112),
           heading('4. المؤسسات الأدنى في نسبة التسوية (أبرز 5)'),
           if (ranked.isEmpty)
             paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
           else
             institutionTable(ranked.reversed.take(5).toList()),
-          pw.NewPage(freeSpace: 72),
-          heading('5. المؤسسات الأقل دفعاً خلال الفترة (أبرز 5)'),
-          if (ranked.isEmpty)
-            paragraph('لا توجد مؤسسة ذات استحقاق صالح للمقارنة.')
-          else
-            institutionTable(report.leastCash.take(5).toList()),
-          pw.NewPage(freeSpace: 72),
-          heading('6. أولويات المتابعة حسب الديون المتراكمة منذ 2026'),
+          pw.NewPage(freeSpace: 112),
+          heading('5. أعلى الديون المتبقية وأولويات المتابعة'),
           if (report.debtPriority.isEmpty)
             paragraph('لا توجد مؤسسة ذات متأخرات مسجلة.')
           else
-            table(['المؤسسة', 'المقاطعة', 'الدين التراكمي (MRU)', 'حالة التواصل'], [
+            table(['المؤسسة', 'المقاطعة', 'متبقي السنة', if (showPriorDebt) 'الدين التراكمي', 'ممثل المؤسسة', 'حالة التواصل'], [
               for (final g in report.debtPriority.take(5))
-                [g.name, g.district, '${g.cumulativeDebt}', 'غير موثّقة في البيانات المتاحة'],
-            ], names: const {0,1,3}, weights: const {0: 2.8,1:1.5,3:2.8}),
+                [g.name, g.district, '${g.remaining}', if (showPriorDebt) '${g.cumulativeDebt}',
+                 report.followups.representativeFor(g.id), report.followups.statusFor(g.id)],
+            ], names: {0,1, showPriorDebt ? 4 : 3, showPriorDebt ? 5 : 4},
+              weights: showPriorDebt ? const {0: 2.6, 1:1.5,4:2.5,5:2.2} : const {0:2.6,1:1.5,3:2.5,4:2.2}),
           if (report.debtPriority.isNotEmpty)
-            paragraph('أكبر خمس أولويات. حالة التواصل لا تعني أن المؤسسة لم تُتصل بها؛ لا سجل تواصل متاح لهذا التقرير. ينبغي توثيق اتصال كل مندوب ونتيجة المتابعة.', size: 8.5),
-          pw.NewPage(freeSpace: 72),
-          heading('7. الكشف الكامل للمؤسسات ذات الاستحقاق'),
+            paragraph('المبالغ بالأوقية الجديدة. أكبر خمس أولويات حسب الدين التراكمي منذ 2026. تُعرض أسماء الممثلين وحالة التواصل المسجلة؛ ولا يعني غياب التوثيق عدم التواصل.', size: 8.5),
+          pw.NewPage(freeSpace: 112),
+          heading('6. الكشف الكامل للمؤسسات ذات الاستحقاق'),
           institutionTable([...dueGroups, dueSubtotal]),
           if (noDue.isNotEmpty) ...[
-            pw.NewPage(freeSpace: 72),
+            pw.NewPage(freeSpace: 112),
             heading('المؤسسات دون استحقاق في السنة المختارة'),
             paragraph('عددها ${noDue.length}؛ لا تدخل في ترتيب الالتزام. إجمالي مقبوضاتها ${noDueSubtotal.subscription} MRU عبر ${noDueSubtotal.receipts} عمليات.'
                 + (showPriorDebt ? ' الديون المتراكمة في هذه المجموعة: ${noDueSubtotal.cumulativeDebt} MRU.' : ''), size: 9),
-            table([...noDueHeaders, ...noDueHeaders], noDueRows,
-              names: {0, 1, noDueHeaders.length, noDueHeaders.length + 1},
-              weights: {0:2.9, 1:1.4, noDueHeaders.length:2.9, noDueHeaders.length+1:1.4},
-              rowHeight: 17),
+            table(noDueHeaders, noDueRows,
+              names: const {0, 1, 3}, weights: const {0:2.8, 1:1.5, 2:1.15, 3:3.3}, rowHeight: 17),
           ],
           paragraph('إجمالي المقبوضات لجميع المؤسسات: ${t.subscription} MRU، وإجمالي المستحقات: ${t.due} MRU.', size: 9),
-          pw.NewPage(freeSpace: 72),
-          heading('8. التوزيع الشهري للاشتراكات'),
+          pw.NewPage(freeSpace: 112),
+          heading('7. التوزيع الشهري للاشتراكات'),
           table(
             [
               'الشهر',
@@ -1677,17 +1758,19 @@ class ExportService {
               'مسوّى حتى نهاية التقرير',
               'متبقي الشهر',
               'تاريخ غير مثبت',
+              'التغير عن الشهر السابق',
             ],
             [
-              ...report.months.map(
-                (g) => [
-                  g.name,
-                  '${g.receipts}',
-                  '${g.subscription}',
-                  '${g.due}',
-                  '${g.settled}',
-                  '${g.remaining}',
-                  '${g.undated}',
+              ...report.months.asMap().entries.map(
+                (e) => [
+                  e.value.name,
+                  '${e.value.receipts}',
+                  '${e.value.subscription}',
+                  '${e.value.due}',
+                  '${e.value.settled}',
+                  '${e.value.remaining}',
+                  '${e.value.undated}',
+                  report.previousMonthChange(e.key)?.toString() ?? 'غير منطبق',
                 ],
               ),
               [
@@ -1698,16 +1781,31 @@ class ExportService {
                 '${report.months.fold<int>(0, (s, g) => s + g.settled)}',
                 '${report.months.fold<int>(0, (s, g) => s + g.remaining)}',
                 '${t.undated}',
+                'غير منطبق',
               ],
             ],
           ),
           if (report.months.isNotEmpty) monthlyChart(report.months),
-          pw.NewPage(freeSpace: 72),
+          pw.NewPage(freeSpace: 112),
+          heading('8. كشف عمليات الاشتراكات المقبوضة'),
+          if (districtScope != null || !report.operationDetailsAvailable)
+            paragraph('كشف العمليات الفردية غير متاح ضمن نطاق هذا التقرير؛ وتبقى المجاميع أعلاه حسب البيانات المصرح بها.')
+          else ...[
+            paragraph('المبالغ هي مكوّن الاشتراك الشهري فقط. رمز العملية يطابق مرجع الوصل في النظام، ولا يُثبت صدور وصل مطبوع. تاريخ التبويب التقديري مميّز صراحةً.', size: 8.5),
+            table(['تاريخ القبض', 'المؤسسة', 'المقاطعة', 'المنتسب', 'المبلغ', 'طريقة الدفع', 'رقم الوصل / رمز العملية'], [
+              for (final op in report.operations) [op.dateLabel, op.institutionName, op.districtName, op.memberName,
+                '${op.amount}', op.method, op.receiptNumber],
+              ['الإجمالي', '', '', '', '${t.subscription}', '', '${t.receipts} عمليات'],
+            ], names: const {1,2,3,5,6}, weights: const {0:1.55,1:2.25,2:1.45,3:2.55,4:1,5:1.25,6:3}, rowHeight: 18),
+            if (report.populationComplete)
+              paragraph('المنتسبون المؤرشفون: ${t.archivedMembers}؛ عدد عملياتهم: ${t.archivedReceipts}؛ اشتراكاتهم المقبوضة بالأوقية الجديدة: ${t.archivedSubscription}. لا يدخل المؤرشفون في مقام نسبة التسوية.', size: 9),
+          ],
+          pw.NewPage(freeSpace: 112),
           heading('9. توصيات المتابعة'),
           ...report.recommendations.asMap().entries.map(
             (e) => paragraph('${e.key + 1}. ${e.value}'),
           ),
-          pw.NewPage(freeSpace: 90),
+          pw.NewPage(freeSpace: 112),
           heading('10. المنهجية وحدود الاستدلال'),
           paragraph(report.methodology, size: 9),
           paragraph('تُنقل أسماء المؤسسات والمقاطعات من السجلات الأصلية كما هي دون تعديل أو اختصار آلي.', size: 9),
@@ -1739,33 +1837,9 @@ class ExportService {
                   pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.spaceEvenly,
                     children: [
-                      for (var i = 0; i < seals.length; i++)
-                        pw.Column(
-                          mainAxisAlignment: pw.MainAxisAlignment.center,
-                          children: [
-                            pw.Image(
-                              seals[i],
-                              width: 36 * PdfPageFormat.mm,
-                              height: 36 * PdfPageFormat.mm,
-                              fit: pw.BoxFit.contain,
-                            ),
-                            pw.SizedBox(height: 7),
-                            pw.Text(
-                              ['المنسق الجهوي', 'أمين التنظيم', 'أمين المالية'][i],
-                              textDirection: pw.TextDirection.rtl,
-                              style: pw.TextStyle(
-                                font: bold,
-                                fontSize: 11,
-                                color: primaryColor,
-                              ),
-                            ),
-                            pw.SizedBox(height: 3),
-                            pw.SizedBox(width: 155, child: fixedText(
-                              names[i]!, style: pw.TextStyle(font: regular, fontSize: 10),
-                              align: pw.Alignment.center, forceRtl: true,
-                            )),
-                          ],
-                        ),
+                      for (final seal in seals)
+                        pw.Image(seal, width: 38 * PdfPageFormat.mm,
+                          height: 38 * PdfPageFormat.mm, fit: pw.BoxFit.contain),
                     ],
                   ),
                 ] else ...[

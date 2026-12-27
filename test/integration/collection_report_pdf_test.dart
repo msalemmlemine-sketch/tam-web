@@ -64,6 +64,10 @@ void main() {
         );
         expect(result.total.subscription, 80);
         expect(result.total.receipts, 1);
+        expect(result.operations.single.memberName, 'منتسب تجريبي');
+        expect(result.operations.single.amount, 80);
+        expect(result.total.archivedMembers, 0);
+        expect(result.total.averageOperation, 80);
         expect(result.total.due, 100);
         expect(result.total.remaining, 20);
         expect(result.sealEligible, false);

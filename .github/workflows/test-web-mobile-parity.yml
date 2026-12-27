@@ -29,7 +29,7 @@ jobs:
           TAM_COLLECTION_QA_LONG: /tmp/tam-closing-long.pdf
           TAM_COLLECTION_QA_REVIEW: /tmp/tam-review.pdf
           TAM_OVERDUE_QA: /tmp/tam-overdue.pdf
-        run: flutter test test/two_sided_card_test.dart test/web_parity_permissions_test.dart test/payment_allocation_rules_test.dart test/union_auditor_permissions_test.dart test/integration/arabic_report_pdf_layout_test.dart test/integration/report_ledger_integration_test.dart test/collection_analysis_test.dart test/district_collection_test.dart test/web_collection_permissions_test.dart test/integration/collection_report_pdf_test.dart test/collection_review_test.dart test/web_cloud_startup_test.dart test/overdue_grouping_test.dart test/integration/overdue_grouped_pdf_test.dart
+        run: flutter test test/two_sided_card_test.dart test/web_parity_permissions_test.dart test/payment_allocation_rules_test.dart test/union_auditor_permissions_test.dart test/integration/arabic_report_pdf_layout_test.dart test/integration/report_ledger_integration_test.dart test/collection_analysis_test.dart test/district_collection_test.dart test/web_collection_permissions_test.dart test/integration/collection_report_pdf_test.dart test/collection_review_test.dart test/web_cloud_startup_test.dart test/overdue_grouping_test.dart test/integration/overdue_grouped_pdf_test.dart test/collection_followups_test.dart
       - name: Check QR decoding and exact number on rendered exports
         run: |
           sudo apt-get update -q && sudo apt-get install -y poppler-utils zbar-tools

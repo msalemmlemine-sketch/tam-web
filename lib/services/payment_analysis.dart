@@ -1,4 +1,6 @@
 import '../models/member.dart';
+import '../models/payment_method.dart';
+import 'collection_followups.dart';
 import '../models/subscription_payment.dart';
 import 'subscription_ledger.dart';
 
@@ -10,6 +12,11 @@ class CollectionGroup {
   final String district;
   final bool known;
   int members = 0, eligible = 0, fullyPaid = 0, partiallyPaid = 0, unpaid = 0;
+  // All currently recorded memberships, including archived records.
+  // Unlike the existing ledger population, registered membership counts
+  // follow the raw institution/district ID even if geography is inconsistent.
+  int registeredMembers = 0, archivedMembers = 0;
+  int archivedReceipts = 0, archivedSubscription = 0;
   int due = 0, settled = 0, allocatedCredit = 0;
   int cumulativeDue = 0, cumulativeSettled = 0;
   int receipts = 0, subscription = 0;
@@ -21,6 +28,19 @@ class CollectionGroup {
   int get priorDebt => cumulativeDebt - remaining;
   double? get collectionRate => due == 0 ? null : settled * 100 / due;
   double? get memberRate => eligible == 0 ? null : fullyPaid * 100 / eligible;
+  double? get settlementParticipationRate =>
+      eligible == 0 ? null : (fullyPaid + partiallyPaid) * 100 / eligible;
+  double? get averageOperation =>
+      receipts == 0 ? null : subscription / receipts;
+  String get noDueReason {
+    if (due > 0) return 'لها مستحقات';
+    if (!known) return 'الإسناد الجغرافي غير محدد';
+    if (registeredMembers == 0) return 'لا يوجد بها منتسب';
+    if (archivedMembers == registeredMembers)
+      return 'جميع المنتسبين المسجلين مؤرشفون';
+    if (members == 0) return 'يوجد منتسب مسجل؛ إسناده الجغرافي يحتاج مراجعة';
+    return 'لها منتسبون؛ لا مستحقات مثبتة في دفتر السنة حتى نهاية الفترة';
+  }
   String get label => district.isEmpty ? name : '$name - $district';
   void addLedger(SubscriptionLedger l) {
     members++;
@@ -44,6 +64,10 @@ class CollectionGroup {
     final result = CollectionGroup('subtotal', label, '');
     for (final g in rows) {
       result.members += g.members;
+      result.registeredMembers += g.registeredMembers;
+      result.archivedMembers += g.archivedMembers;
+      result.archivedReceipts += g.archivedReceipts;
+      result.archivedSubscription += g.archivedSubscription;
       result.eligible += g.eligible;
       result.fullyPaid += g.fullyPaid;
       result.partiallyPaid += g.partiallyPaid;
@@ -65,11 +89,50 @@ class CollectionGroup {
     cumulativeSettled += ledger.settled;
   }
 
-  void addPayment(SubscriptionPayment p, {required bool estimated}) {
+  void addPayment(SubscriptionPayment p, {
+    required bool estimated,
+    bool archived = false,
+  }) {
     receipts++;
     subscription += ledgerUnits(p.subscriptionAmount);
     if (estimated) undated++;
+    if (archived) {
+      archivedReceipts++;
+      archivedSubscription += ledgerUnits(p.subscriptionAmount);
+    }
   }
+
+  void addRegisteredMember({required bool archived}) {
+    registeredMembers++;
+    if (archived) archivedMembers++;
+  }
+}
+
+/// One subscription receipt counted in the selected period, not a cash-fund
+/// total or a second allocation. [receiptNumber] is the canonical identifier
+/// used by PaymentReceiptService, which does not establish official issuance.
+class CollectionOperation {
+  final String recordId, districtName, institutionName, memberName;
+  final String method, receiptNumber;
+  final DateTime date;
+  final bool estimated, archived;
+  final int amount;
+
+  const CollectionOperation({
+    required this.recordId,
+    required this.districtName,
+    required this.institutionName,
+    required this.memberName,
+    required this.date,
+    required this.estimated,
+    required this.amount,
+    required this.method,
+    required this.receiptNumber,
+    required this.archived,
+  });
+
+  String get dateLabel =>
+      '${CollectionAnalysis.day(date)}${estimated ? ' (تبويب تقديري)' : ''}';
 }
 
 class CollectionPolicy {
@@ -118,6 +181,10 @@ class CollectionAnalysis {
   final String source;
   final CollectionGroup total;
   final List<CollectionGroup> districts, institutions, months, debtYears;
+  final List<CollectionOperation> operations;
+  // The district representative receives deliberately aggregate-only data.
+  final bool operationDetailsAvailable, populationComplete;
+  final CollectionFollowups followups;
   final Set<String> districtSyncIds;
   final int unmatched,
       inconsistent,
@@ -137,6 +204,10 @@ class CollectionAnalysis {
     required this.institutions,
     required this.months,
     required this.debtYears,
+    required this.operations,
+    required this.operationDetailsAvailable,
+    required this.populationComplete,
+    required this.followups,
     required this.districtSyncIds,
     required this.unmatched,
     required this.inconsistent,
@@ -147,6 +218,20 @@ class CollectionAnalysis {
     required this.accountId,
     required this.pending,
   });
+
+  int get archivedMembers => total.archivedMembers;
+  int get archivedSubscription => total.archivedSubscription;
+
+  /// MRU difference from the preceding month, only when both complete months
+  /// are covered by the selected window; no misleading partial comparison.
+  int? previousMonthChange(int index) {
+    if (index <= 0 || index >= months.length) return null;
+    final current = DateTime(from.year, from.month + index);
+    final prior = DateTime(current.year, current.month - 1);
+    final lastDay = DateTime(current.year, current.month + 1, 0);
+    if (prior.isBefore(from) || lastDay.isAfter(through)) return null;
+    return months[index].subscription - months[index - 1].subscription;
+  }
 
   static String day(DateTime d) => d.toIso8601String().substring(0, 10);
   static String rate(double? x) =>
@@ -217,9 +302,9 @@ class CollectionAnalysis {
     final knownNoDue = institutions.where((g) => g.known && g.due == 0).length;
     final lines = <String>[
       'يتناول التقرير اشتراكات سنة $year وحدها، خلال الفترة $period، ويعرض وضعية الاستحقاقات والتسويات حتى تاريخ نهاية الفترة. مصدر الأرقام: $source.',
-      'بلغ إجمالي الاشتراكات المقبوضة خلال الفترة ${t.subscription} أوقية جديدة. وبلغ عدد عمليات الاشتراك المسجلة ${t.receipts}. استُبعدت رسوم البطاقات والمصاريف والعمليات التي لا تتضمن اشتراكاً.',
+      'بلغ إجمالي الاشتراكات المقبوضة خلال الفترة ${t.subscription} أوقية جديدة. عدد عمليات الاشتراك المسجلة: ${t.receipts}. متوسط قيمة العملية: ${t.averageOperation?.toStringAsFixed(1) ?? 'غير منطبق'}${t.averageOperation == null ? '' : ' أوقية جديدة'}. استُبعدت رسوم البطاقات والمصاريف والعمليات التي لا تتضمن اشتراكاً.',
       if (t.due > 0)
-        'بلغ إجمالي المستحقات في السنة المختارة ${t.due} أوقية جديدة، وسُوّي منها ${t.settled} أوقية جديدة، بنسبة ${rateText(t.collectionRate)}. وبلغ الرصيد المتبقي ${t.remaining} أوقية جديدة. بلغ عدد المنتسبين ذوي الاستحقاق ${t.eligible}؛ منهم ${t.fullyPaid} تمت تسوية رصيدهم بالكامل، و${t.partiallyPaid} تمت تسوية رصيدهم جزئياً، و${t.unpaid} دون تسوية مسجلة في السنة المختارة.'
+        'بلغ إجمالي المستحقات في السنة المختارة ${t.due} أوقية جديدة، وسُوّي منها ${t.settled} أوقية جديدة، بنسبة ${rateText(t.collectionRate)}. وبلغ الرصيد المتبقي ${t.remaining} أوقية جديدة. بلغ عدد المنتسبين ذوي الاستحقاق ${t.eligible}. تسوية كاملة: ${t.fullyPaid}؛ تسوية جزئية: ${t.partiallyPaid}؛ دون تسوية: ${t.unpaid}. نسبة من سوّوا رصيدهم كلياً أو جزئياً: ${rateText(t.settlementParticipationRate)}.'
       else
         'لا توجد مستحقات قابلة للقياس في البيانات المتاحة، لذلك لا تُحتسب نسبة التحصيل ولا يُستنتج مستوى التزام المؤسسات من غياب الدفعات.',
       if (t.priorDebt == 0)
@@ -241,6 +326,8 @@ class CollectionAnalysis {
           'أدنى قيمة للمقبوضات خلال الفترة ${cashTies.first.subscription} أوقية جديدة، اشتركت فيها ${cashTies.length} مؤسسة. أكبر استحقاق ضمن هذه المجموعة ${cashTies.first.due} أوقية جديدة وترد المؤسسة في جدول المؤشرات. لا تعادل قيمة المقبوضات وحدها نسبة التسوية.',
       ],
       'عدد المؤسسات المسجلة التي لا مستحقات عليها في السنة المختارة: $knownNoDue. تعرض في قائمة مستقلة ولا تدخل ترتيب الالتزام.',
+      if (populationComplete)
+        'المؤسسات بلا أي منتسب مسجل في بيانات الالتقاط: ${institutions.where((g) => g.known && g.registeredMembers == 0).length}. وتوضح القائمة أسباب غياب الاستحقاق المثبت بحسب وجود سجلات المنتسبين والدفتر المعتمد.',
     ];
     if (months.isNotEmpty && t.subscription > 0) {
       final peak = months.reduce((a, b) => a.subscription >= b.subscription ? a : b);
@@ -279,10 +366,13 @@ class CollectionAnalysis {
       lines.add(
         'بلغ عدد الحالات التي تحتاج إلى مراجعة ضمن الدفعات المؤثرة على الرصيد التراكمي $ledgerIssues.',
       );
-    if (archivedReceipts > 0)
+    if (populationComplete) {
       lines.add(
-        'بلغ عدد عمليات الاشتراك المرتبطة بمنتسبين مؤرشفين $archivedReceipts. ولا يدخل المؤرشفون في مقام نسبة التسوية.',
+        'عدد المنتسبين المؤرشفين وقت التقاط البيانات: ${t.archivedMembers}؛ عدد عمليات اشتراكاتهم في الفترة: ${t.archivedReceipts}؛ قيمة اشتراكاتهم المقبوضة المشمولة بالإجمالي: ${t.archivedSubscription} أوقية جديدة. ولا يدخل المؤرشفون في مقام نسبة التسوية.',
       );
+    } else {
+      lines.add('لا يتيح نطاق البيانات المتاح إحصاءً كاملاً للمؤرشفين والمقبوضات المرتبطة بهم أو للمؤسسات بلا منتسبين.');
+    }
     return lines;
   }
 
@@ -304,7 +394,7 @@ class CollectionAnalysis {
     'مقارنة الأداء بمؤشر التسوية النسبي لا بالمبالغ المطلقة وحدها، وتحديث التقرير بعد كل دورة تحصيل.',
   ];
   String get methodology =>
-      'المنهجية: يشمل التقرير مكوّن الاشتراك الشهري لسنة التقرير فقط، ولا يشمل رسوم البطاقات أو المصاريف أو الدفعات الملغاة. تاريخ القبض هو التاريخ المسجل، وإلا يُستخدم آخر يوم من شهر/سنة الدفعة لأغراض التبويب فقط. الاستحقاق والتسوية تراكميان منذ بداية سنة التقرير وفق سياسة الأقساط ودفتر الاشتراكات المعتمدين، وتُربط المقبوضات بالسنة المستحقة دون تجاوز الاستحقاق. تُحتسب نسبة التسوية بقسمة مجموع المبالغ المسوّاة على مجموع المستحقات، ولا تُحسب بوصفها متوسط النسب الفردية. تُنسب العمليات إلى المؤسسة والمقاطعة المسجلتين حالياً؛ لا يُعاد بناء الانتقالات التاريخية. استحقاق الشهر يعكس سياسة الدفتر (بما فيها الفئات السنوية المعتمدة)، والتسوية الشهرية هي ما خُصص لذلك الشهر حتى تاريخ نهاية التقرير، لا ما قُبض فيه. تُحتسب الأشهر المشمولة كاملة وفق السياسة حتى لو بدأت التصفية في منتصف الشهر. المؤرشفون خارج مقام النسبة، لكن المقبوضات المرتبطة بهم تظهر في إجمالي الدفعات. يوضح رصيد الديون أيضاً الاستحقاقات غير المسددة لكل سنة منذ 2026 مستقلة عن إيرادات السنة المختارة؛ وتُنسب التسوية إلى سنة الاستحقاق. لا تعني النتائج وجود علاقة سببية.';
+      'المنهجية: يشمل التقرير مكوّن الاشتراك الشهري لسنة التقرير فقط، ولا يشمل رسوم البطاقات أو المصاريف أو الدفعات الملغاة. تاريخ القبض هو التاريخ المسجل، وإلا يُستخدم آخر يوم من شهر/سنة الدفعة لأغراض التبويب فقط. الاستحقاق والتسوية تراكميان منذ بداية سنة التقرير وفق سياسة الأقساط ودفتر الاشتراكات المعتمدين، وتُربط المقبوضات بالسنة المستحقة دون تجاوز الاستحقاق. تُحتسب نسبة التسوية بقسمة مجموع المبالغ المسوّاة على مجموع المستحقات، ولا تُحسب بوصفها متوسط النسب الفردية. تُنسب العمليات إلى المؤسسة والمقاطعة المسجلتين حالياً؛ لا يُعاد بناء الانتقالات التاريخية. استحقاق الشهر يعكس سياسة الدفتر (بما فيها الفئات السنوية المعتمدة)، والتسوية الشهرية هي ما خُصص لذلك الشهر حتى تاريخ نهاية التقرير، لا ما قُبض فيه. تُحتسب الأشهر المشمولة كاملة وفق السياسة حتى لو بدأت الفترة المختارة في منتصف الشهر. تُقارن مقبوضات الشهر بسابقه فقط إذا شملت الفترة الشهرين كاملين. عند إتاحة كشف العمليات، يعرض رمز الوصل المطابق لمعرف الدفعة، دون إثبات أن الوصل قد أُصدر رسمياً؛ ويُظهر مكوّن الاشتراك ومصدر تاريخ التبويب. المؤرشفون خارج مقام النسبة، لكن المقبوضات المرتبطة بهم تظهر في إجمالي الدفعات. يوضح رصيد الديون أيضاً الاستحقاقات غير المسددة لكل سنة منذ 2026 مستقلة عن إيرادات السنة المختارة؛ وتُنسب التسوية إلى سنة الاستحقاق. لا تعني النتائج وجود علاقة سببية.';
 
   static CollectionAnalysis calculate({
     required DateTime from,
@@ -319,6 +409,10 @@ class CollectionAnalysis {
     String? accountId,
     int pending = 0,
     DateTime? capturedAt,
+    bool operationDetailsAvailable = true,
+    bool populationComplete = true,
+    bool allowLocalReceiptKey = false,
+    CollectionFollowups followups = const CollectionFollowups.unavailable(),
   }) {
     final start = calendarDay(from), end = calendarDay(through);
     if (start.year < firstReportYear || start.year != end.year)
@@ -329,6 +423,7 @@ class CollectionAnalysis {
     final geo = <String, String>{};
     final districtSyncIds = <String>{};
     final members = <String, Map<String, dynamic>>{};
+    final operations = <CollectionOperation>[];
     bool boolValue(dynamic x) => x == true || x == 1;
     String? key(dynamic v) => v?.toString();
     final total = CollectionGroup('total', 'الإجمالي', '');
@@ -397,6 +492,14 @@ class CollectionAnalysis {
       if (id == null || members.containsKey(id))
         throw StateError('معرّف منتسب غير صالح.');
       members[id] = m;
+      final archived = boolValue(m['is_archived']);
+      // Count actual records, including records with inconsistent geography:
+      // never label an institution empty if a raw member points at its ID.
+      final registeredDistrict = districts[key(m['district_id'])] ?? unknownDistrict;
+      final registeredInstitution = institutions[key(m['institution_id'])] ?? unknownInstitution;
+      for (final g in [total, registeredDistrict, registeredInstitution]) {
+        g.addRegisteredMember(archived: archived);
+      }
     }
     (CollectionGroup, CollectionGroup) groupFor(Map<String, dynamic>? m) {
       final districtId = key(m?['district_id']),
@@ -453,7 +556,8 @@ class CollectionAnalysis {
       if (date.isBefore(start) || date.isAfter(end)) continue;
       final estimated = DateTime.tryParse(p.paymentDate ?? '') == null;
       if (m == null) unmatched++;
-      if (m != null && boolValue(m['is_archived'])) archivedReceipts++;
+      final archived = m != null && boolValue(m['is_archived']);
+      if (archived) archivedReceipts++;
       if (ledgerUnits(p.totalAmount) !=
           ledgerUnits(p.subscriptionAmount) + ledgerUnits(p.cardFee))
         inconsistent++;
@@ -461,7 +565,34 @@ class CollectionAnalysis {
       if (groups.$1 == unknownDistrict && m != null) missing++;
       final month = monthGroup(date.year, date.month);
       for (final g in [total, groups.$1, groups.$2, month]) {
-        g.addPayment(p, estimated: estimated);
+        g.addPayment(p, estimated: estimated, archived: archived);
+      }
+      if (operationDetailsAvailable) {
+        String? nonblank(dynamic x) {
+          final value = x?.toString();
+          return value == null || value.trim().isEmpty ? null : value;
+        }
+        final method = nonblank(r['payment_method']);
+        final receiptKey = nonblank(r['sync_uuid'])?.trim() ??
+            (allowLocalReceiptKey ? 'LOCAL-$id' : null);
+        operations.add(CollectionOperation(
+          recordId: id,
+          districtName: groups.$1.name,
+          institutionName: groups.$2.name,
+          memberName: nonblank(m?['name']) ??
+              nonblank(r['member_name']) ??
+              'الاسم غير مسجل',
+          date: date,
+          estimated: estimated,
+          amount: ledgerUnits(p.subscriptionAmount),
+          method: method == null
+              ? 'غير مسجلة'
+              : method == 'banking_app'
+                  ? 'تطبيق مصرفي'
+                  : PaymentMethod.labelOf(method),
+          receiptNumber: receiptKey ?? 'غير متاح',
+          archived: archived,
+        ));
       }
     }
     for (final entry in members.entries) {
@@ -526,9 +657,11 @@ class CollectionAnalysis {
       ..sort((a, b) => a.name.compareTo(b.name));
     final institutionList = institutions.values.toList()
       ..sort((a, b) => a.label.compareTo(b.label));
-    if (unknownDistrict.receipts > 0 || unknownDistrict.members > 0)
+    if (unknownDistrict.receipts > 0 || unknownDistrict.members > 0 ||
+        unknownDistrict.registeredMembers > 0)
       districtList.add(unknownDistrict);
-    if (unknownInstitution.receipts > 0 || unknownInstitution.members > 0)
+    if (unknownInstitution.receipts > 0 || unknownInstitution.members > 0 ||
+        unknownInstitution.registeredMembers > 0)
       institutionList.add(unknownInstitution);
     for (
       var month = DateTime(start.year, start.month);
@@ -545,6 +678,10 @@ class CollectionAnalysis {
       );
     }
     final monthKeys = monthly.keys.toList()..sort();
+    operations.sort((a, b) {
+      final byDate = a.date.compareTo(b.date);
+      return byDate == 0 ? a.recordId.compareTo(b.recordId) : byDate;
+    });
     return CollectionAnalysis._(
       from: start,
       through: end,
@@ -555,6 +692,10 @@ class CollectionAnalysis {
       institutions: List.unmodifiable(institutionList),
       months: List.unmodifiable(monthKeys.map((k) => monthly[k]!)),
       debtYears: List.unmodifiable(yearlyDebt.values),
+      operations: List.unmodifiable(operations),
+      operationDetailsAvailable: operationDetailsAvailable,
+      populationComplete: populationComplete,
+      followups: followups,
       districtSyncIds: Set.unmodifiable(districtSyncIds),
       unmatched: unmatched,
       inconsistent: inconsistent,
@@ -567,3 +708,4 @@ class CollectionAnalysis {
     );
   }
 }
+
