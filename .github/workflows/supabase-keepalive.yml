@@ -1,0 +1,60 @@
+name: إبقاء قاعدة بيانات Supabase نشطة
+
+on:
+  schedule:
+    # كل 3 أيام عند 06:17 UTC (أقل من مهلة إيقاف الخطة المجانية البالغة 7 أيام)
+    - cron: '17 6 */3 * *'
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: إرسال طلب قراءة خفيف إلى Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_PUBLISHABLE_KEY:-}" ]; then
+            echo "::error::Missing SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY secret."
+            exit 1
+          fi
+
+          BASE_URL="${SUPABASE_URL%/}"
+          case "$BASE_URL" in
+            https://*) ;;
+            *)
+              echo "::error::SUPABASE_URL must start with https://"
+              exit 1
+              ;;
+          esac
+
+          # نستخدم config عبر stdin لتفادي ظهور المفتاح في أوامر العملية أو السجلات.
+          # يرسل استعلام SELECT محدودًا على جدول محمي بـ RLS (يُرجع [] دون تسريب بيانات).
+          HTTP_CODE=$(
+            printf 'header = "apikey: %s"\nheader = "Authorization: Bearer %s"\nheader = "Accept: application/json"\n' \
+              "$SUPABASE_PUBLISHABLE_KEY" "$SUPABASE_PUBLISHABLE_KEY" \
+            | curl --config - \
+                --silent --show-error \
+                --output /dev/null \
+                --write-out '%{http_code}' \
+                --max-time 20 \
+                --retry 2 \
+                --retry-delay 5 \
+                "${BASE_URL}/rest/v1/districts?select=id&limit=1"
+          )
+
+          echo "Supabase keepalive HTTP status: ${HTTP_CODE}"
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "::error::Unexpected HTTP status ${HTTP_CODE} from Supabase."
+            exit 1
+          fi
